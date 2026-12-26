@@ -73,6 +73,10 @@ void critters_rises(float r[4][4]) {
     int i, k, n = 0; if (!critters_ready()) return;
     for (i = 0; i < 6 && n < 4; i++) { int j = (nring + 5 - i) % 6; float age = (vblank_count - ring[j].at) / 60.0f; if (ring[j].much <= 0 || age > 2.6f) continue; for (k = n; k < 4 && r[k][3] > 0; k++) {} if (k == 4) return; r[k][0] = ring[j].x; r[k][1] = ring[j].z; r[k][2] = age; r[k][3] = ring[j].much; n = k + 1; }
 }
+void critters_wakes(float w[3][4]) {
+    int i, n = 0; if (!critters_ready()) return;
+    for (i = 0; i < MOST && n < 3; i++) { const beast_t *b = &beast[i]; if (!b->state || b->kind != DUCK || b->speed < 8 || !seen(b->p, 200)) continue; w[n][0] = b->p[0]; w[n][1] = b->p[2]; w[n][2] = b->face; w[n][3] = smooth(8, 95, b->speed) * (1 + .5f * smooth(110, 230, b->speed)); n++; }
+}
 /* how many of a kind there are here now */
 static int usual(int kind) {
     int place = RD16(AREA_PLACE), day = minutes >= 360 && minutes < 1080, wild = weather == 3 || weather == 4; static int only = -2;
@@ -138,12 +142,12 @@ static int settle(beast_t *b, int kind, const beast_t *mate, int hidden) {      
         if (kind == SQUIRREL) { float t[3]; b->tree = pick_tree(0, 0, t, 0); if (b->tree < 0) return 0; if (test && i < 390 && hypotf(t[0] - tx, t[1] - tz) > 900) continue; q[0] = t[0]; q[2] = t[1]; { float g[5]; tree_info(b->tree, g); q[1] = g[1]; } if (taken(b, t[0], t[1], 300)) continue; b->state = HIDDEN; b->wait = among(.5f, 12); b->up = 300; memcpy(b->p, q, 12); b->home[0] = q[0]; b->home[1] = q[2]; if (test && calm) { b->state = REST; b->wait = 60; b->p[0] += 130 * big + 60; b->p[2] -= 130 * big + 60; b->p[1] = wings_top(b->p[0], b->p[2]); b->home[0] = b->p[0]; b->home[1] = b->p[2]; b->face = among(-1.5f, 0); }
             else if (!hidden && (test || rnd() < .6f)) { int k; for (k = 0; k < 20; k++) { float a = among(0, 2 * PI), d = t[2] + among(150, 420), g[3]; if (!spot(b, t[0] + cosf(a) * d, t[1] + sinf(a) * d, g) || hero_far(g) < 620) continue; memcpy(b->p, g, 12); b->home[0] = g[0]; b->home[1] = g[2]; b->state = REST; b->wait = among(12, 40); break; } }
             return 1; }
-        anywhere(&x, &z); if (test) { x = tx + among(-420, 420) * (big > 1 ? 2 : 1); z = tz + among(-420, 420) * (big > 1 ? 2 : 1); } if (mate) { x = mate->p[0] + among(-330, 330); z = mate->p[2] + among(-330, 330); }
+        anywhere(&x, &z); if (test) { x = tx + among(-420, 420) * (big > 1 ? 2 : 1); z = tz + among(-420, 420) * (big > 1 ? 2 : 1); } if (mate) { x = mate->p[0] + among(-330, 330) * (kind == DUCK ? 1.7f : 1); z = mate->p[2] + among(-330, 330) * (kind == DUCK ? 1.7f : 1); }
         if (kind == DUCK) { if (!open_water(x, z, i < 300 ? 480 : 190, &q[1])) continue; q[0] = x; q[2] = z; }
         else if (kind == DRAGONFLY) { float y; if (!water_wet(x, z, &y)) continue; q[0] = x; q[1] = y - among(130, 240); q[2] = z; }
         else if (kind == CRAB) { if (!sandy(x, z, q) || !near_water(x, z, 700)) continue; }
         else if (!spot(b, x, z, q) || (!wings_grass(x, z) && !snow_ready())) continue;
-        if (hero_far(q) < 620 || (hidden && seen(q, 40)) || taken(b, q[0], q[2], 110 * big)) continue;
+        if (hero_far(q) < 620 || (hidden && seen(q, 40)) || taken(b, q[0], q[2], (kind == DUCK ? 340 : 110) * big)) continue;
         break;
     }
     if (i == 400) return 0;
@@ -275,20 +279,64 @@ static void crab(beast_t *b) {      /* the way it looks and the way it goes are 
     b->run = 1; b->beat += DT * go / 26; keep = b->face + b->count * PI / 2;
     { float x = b->p[0] + cosf(keep) * go * DT, z = b->p[2] + sinf(keep) * go * DT; if (sandy(x, z, q)) { b->p[0] = x; b->p[2] = z; ease(&b->p[1], ground(x, z), .3f); } else if (b->state == FLEE) { b->state = HIDDEN; b->wait = among(3, 7); } else b->count = -b->count; }
 }
+/* They keep a duck's length between each other: they swim round one another, and drift apart where they lie too close */
+#define APART_ 340.0f
+static int swim_free(const beast_t *b, float *q, float from, float to) { int i; float t[3]; for (i = 0; i < 8; i++) if (swim_to(b, t, from, to) && !taken(b, t[0], t[2], APART_)) { memcpy(q, t, 12); return 1; } return 0; }
+/* The head is never still for long: it looks about, stretches up, drinks, preens the back, shakes itself, or runs the bill along
+ * the water. In a turn it goes first and the body follows; in every stroke it pumps to and fro. For a duck the fields mean:
+ * count what the head does, wait and T how long, way where it looks, ear and puff the neck and how fast it moves, stand how far
+ * it is stretched, alarm the shaking, curl the tail's */
+enum { GLANCE, ALERT, SIP, PREEN, SHAKE, WAG, DABBLE };
+static void duck_head(beast_t *b, int moving, int night, float a) {
+    float g, neck = moving ? -.05f : 0, pitch = 0, tall = 0, shake = 0, wag = 0, look = 0, was = b->T - b->wait; b->wait -= DT; g = b->T - b->wait;
+    if (b->run > 0 || night) { b->wait = night ? among(.5f, 3) : .25f; b->T = b->wait; b->count = GLANCE; b->way = 0; if (night) { look = 2.5f; pitch = -.25f; } }
+    else {
+        if (b->wait <= 0) {
+            float u = rnd(); g = was = 0; b->way = among(.35f, 1.3f) * (rnd() < .5f ? -1 : 1);
+            if (b->state == FLEE) { b->count = ALERT; b->T = among(.5f, 1.2f); b->way *= .5f; }
+            else if (moving) { if (u < .74f) { b->count = GLANCE; b->T = among(.6f, 1.7f); b->way *= rnd() < .3f ? 0 : .75f; } else if (u < .82f) { b->count = SHAKE; b->T = .8f; } else { b->count = DABBLE; b->T = among(1.4f, 3); } }
+            else if (u < .44f) { b->count = GLANCE; b->T = among(.6f, 1.9f); } else if (u < .54f) { b->count = ALERT; b->T = among(1.4f, 2.8f); } else if (u < .69f) { b->count = SIP; b->T = 2.0f; }
+            else if (u < .81f) { b->count = PREEN; b->T = among(2.4f, 4.4f); } else if (u < .88f) { b->count = SHAKE; b->T = .9f; } else if (u < .92f) { b->count = WAG; b->T = 1.0f; } else { b->count = DABBLE; b->T = among(2, 4); }
+            b->wait = b->T;
+        }
+        switch (b->count) {
+        case GLANCE: look = b->way; pitch = .06f * sinf(b->way * 7); break;
+        case ALERT: tall = 1; look = b->way * (g < b->T * .5f ? 1 : -.7f); break;
+        case SIP: if (g < .80f) { neck = -1.18f; pitch = -.62f; if (was < .42f && g >= .42f) rise(b->p[0] + cosf(b->face) * 150, b->p[2] + sinf(b->face) * 150, .35f); } else if (g < 1.55f) { neck = .06f; pitch = .50f; tall = .4f; } break;
+        case PREEN: look = b->way < 0 ? -2.35f : 2.35f; pitch = -.22f + .13f * sinf(clock_ * 21); break;
+        case SHAKE: if (g > .12f && g < .62f) shake = 1; wag = g > .5f; break;
+        case WAG: wag = 1; look = .3f * b->way; break;
+        case DABBLE: neck = -1.16f; pitch = -.56f + .11f * sinf(clock_ * 19); look = .45f * sinf(clock_ * 1.9f + b->own * 30); break;
+        }
+        if (moving && b->count != DABBLE && fabsf(a) > .12f) look = clampf(a * 1.1f, -1.1f, 1.1f) + look * .25f;        /* where it is going to */
+    }
+    b->look_to = look; b->nod_to = pitch; b->stand_to = tall; ease(&b->look, look, .07f); ease(&b->alarm, shake, .18f); ease(&b->curl, wag, .15f);
+    b->puff += ((neck - b->ear) * 85 - b->puff * 16.5f) * DT; b->ear += b->puff * DT;
+}
 static void duck(beast_t *b) {
-    float far_ = hero_far(b->p), y, v = 0, q[3]; int night = minutes < 330 || minutes >= 1170, i; const beast_t *lead = 0; for (i = 0; i < MOST; i++) if (beast[i].state && beast[i].kind == DUCK) { lead = &beast[i]; break; }
-    if (water_wet(b->p[0], b->p[2], &y)) b->p[1] = y + 3 + 3.0f * sinf(clock_ * 1.5f + b->own * 30); b->lean = .03f * cosf(clock_ * 1.5f + b->own * 30); b->look_to = 0; b->nod_to = 0; b->act -= DT;
-    if (b->state != FLEE && far_ < 720) { float best = 0; for (i = 0; i < 12; i++) if (swim_to(b, q, 350, 1100)) { float d = hypotf(q[0] - hero[0], q[2] - hero[2]); if (d > best) { best = d; memcpy(b->to, q, 12); } } if (best > far_ + 100) { b->state = FLEE; b->sink = 0; b->run = 0; } }
+    float far_ = hero_far(b->p), y, v = 0, q[3], px = 0, pz = 0, gap = 1, turn = 0, a = 0; int night = minutes < 330 || minutes >= 1170, i; const beast_t *lead = 0; for (i = 0; i < MOST; i++) if (beast[i].state && beast[i].kind == DUCK) { lead = &beast[i]; break; }
+    for (i = 0; i < MOST; i++) if (&beast[i] != b && beast[i].state && beast[i].kind == DUCK) {
+        float dx = b->p[0] - beast[i].p[0], dz = b->p[2] - beast[i].p[2], d = hypotf(dx, dz); if (d > APART_) continue; if (d < 1) { dx = b < &beast[i] ? 1.0f : -1.0f; dz = 0; d = 1; }
+        px += dx / d * (1 - d / APART_); pz += dz / d * (1 - d / APART_); if (-(dx * cosf(b->face) + dz * sinf(b->face)) / d > .35f) gap = fminf(gap, clampf((d - 230) / 100, 0, 1));
+    }
+    if (water_wet(b->p[0], b->p[2], &y)) b->p[1] = y + 3 + 3.0f * sinf(clock_ * 1.5f + b->own * 30); b->lean = .03f * cosf(clock_ * 1.5f + b->own * 30); b->act -= DT;
+    if (b->state != FLEE && far_ < 720) { float best = 0; for (i = 0; i < 12; i++) if (swim_free(b, q, 350, 1100)) { float d = hypotf(q[0] - hero[0], q[2] - hero[2]); if (d > best) { best = d; memcpy(b->to, q, 12); } } if (best > far_ + 100) { b->state = FLEE; b->run = 0; } }
     if (b->state == FLEE || b->state == WALK) {
-        float dx = b->to[0] - b->p[0], dz = b->to[2] - b->p[2], l = hypotf(dx, dz); v = b->state == FLEE ? 230 : 75 + 20 * b->own; if (l < 60) { b->state = REST; b->act = among(1, 5); v = 0; } else { steer(b, atan2f(dz, dx), b->state == FLEE ? 2.6f : .9f); v *= clampf(cosf(apart(b->face, atan2f(dz, dx))), .15f, 1) * clampf(l / 200, .3f, 1); }
+        float dx = b->to[0] - b->p[0], dz = b->to[2] - b->p[2], l = hypotf(dx, dz); v = b->state == FLEE ? 230 : 75 + 20 * b->own;
+        if (l < 60 || (l < APART_ && taken(b, b->to[0], b->to[2], APART_ * .8f))) { b->state = REST; b->act = among(1, 5); v = 0; }
+        else { a = apart(b->face, atan2f(dz / l + pz * 2.5f, dx / l + px * 2.5f)); turn = clampf(a * 1.8f, b->state == FLEE ? -2.4f : -.9f, b->state == FLEE ? 2.4f : .9f); v *= clampf(cosf(a), .40f, 1) * clampf(l / 200, .3f, 1) * gap; if (b->count == DABBLE) v *= .45f; }
     } else if (b->run > 0) {        /* head down, tail up */
-        b->run -= DT; b->sink += ((b->run > .5f ? 1.0f : 0) - b->sink) * .07f; if (b->run <= 0) { b->sink = 0; rise(b->p[0], b->p[2], .5f); }
-    } else if (night) { b->look_to = 2.5f; b->nod_to = -.25f; }
-    else if (b->act < 0) {
-        float u = rnd(); if (lead && lead != b && hypotf(lead->p[0] - b->p[0], lead->p[2] - b->p[2]) > 520) { for (i = 0; i < 30; i++) if (swim_to(b, q, 200, 900) && hypotf(q[0] - lead->p[0], q[2] - lead->p[2]) < 380) { memcpy(b->to, q, 12); b->state = WALK; break; } b->act = 1; }
-        else if (u < .45f && swim_to(b, b->to, 250, 1300)) b->state = WALK; else if (u < .75f) { b->run = among(2.4f, 4.5f); b->act = b->run + among(.6f, 2.5f); rise(b->p[0], b->p[2], .7f); } else b->act = among(1.5f, 4);
-    } else { b->look_to = .8f * sinf(clock_ * .5f + b->own * 40); }
-    ease(&b->speed, v, .05f); { float x = b->p[0] + cosf(b->face) * b->speed * DT, z = b->p[2] + sinf(b->face) * b->speed * DT; if (open_water(x, z, 110, &y)) { b->p[0] = x; b->p[2] = z; } else { b->state = REST; b->act = .5f; b->speed = 0; b->face += .02f; } }
+        float was = b->run; b->run -= DT; if (was > .5f && b->run <= .5f) rise(b->p[0], b->p[2], .5f);
+    } else if (!night && b->act < 0 && !(b->wait > 0 && (b->count == SIP || b->count == PREEN))) {
+        float u = rnd(); if (lead && lead != b && (y = hypotf(lead->p[0] - b->p[0], lead->p[2] - b->p[2])) > 760) { for (i = 0; i < 12; i++) if (swim_free(b, q, 200, 1100) && hypotf(q[0] - lead->p[0], q[2] - lead->p[2]) < fmaxf(620, y - 200)) { memcpy(b->to, q, 12); b->state = WALK; break; } b->act = 1; }
+        else if (u < .45f && swim_free(b, b->to, 250, 1300)) b->state = WALK; else if (u < .75f) { b->run = among(2.6f, 4.7f); b->act = b->run + among(.8f, 2.7f); rise(b->p[0], b->p[2], .7f); } else b->act = among(1.5f, 4);
+    }
+    duck_head(b, b->state == WALK || b->state == FLEE, night, a);
+    b->up += (((b->run > .7f ? 1.0f : 0) - b->sink) * 24 - b->up * 9.3f) * DT; b->sink += b->up * DT; if (b->sink > .12f) { v = 0; turn = 0; }        /* it tips over and comes back up with some weight */
+    ease(&b->speed, v, .035f); ease(&b->amp, turn, .06f); b->face += b->amp * DT; b->beat += DT * (b->state == FLEE ? 2.6f : 1.6f) * smooth(3, 30, b->speed);        /* the strokes keep their time, whatever the speed */
+    { float s = 60 * DT, x = b->p[0] + (cosf(b->face) * b->speed * (1 + .25f * sinf(b->beat * 4 * PI)) + px * s * 60) * DT, z = b->p[2] + (sinf(b->face) * b->speed * (1 + .25f * sinf(b->beat * 4 * PI)) + pz * s * 60) * DT; if (open_water(x, z, 110, &y)) { b->p[0] = x; b->p[2] = z; } else { if (b->state != REST) { b->state = REST; b->act = .5f; } b->speed *= .90f; } }
+    { static int asked = -1; if (asked < 0) asked = getenv("HMBTN_DUCKLOG") != 0; if (asked && eye_on) { const view_t *e = &eye; const float *p = b->p; float z = e->m[6] * p[0] + e->m[7] * p[1] + e->m[8] * p[2] + e->t[2], X = e->ox + (e->m[0] * p[0] + e->m[1] * p[1] + e->m[2] * p[2] + e->t[0]) * e->h / z, Y = e->oy + (e->m[3] * p[0] + e->m[4] * p[1] + e->m[5] * p[2] + e->t[1]) * e->h / z;
+        rt_log("duck %d %d %d %.1f %.1f %.3f %.1f %.3f %.3f %.3f %.3f %.0f %d at %u px %.0f %.0f does %d\n", (int)(b - beast), (int)(clock_ * 60 + .5f), b->state, b->p[0], b->p[2], b->face, b->speed, b->sink, b->look, b->nod, b->ear, far_, seen(b->p, 10), vblank_count, (X - e->x1) * e->s, (Y - e->y1) * e->s, b->count); } }
     if (b->speed > 40 && (b->t += DT * b->speed / 80) > 1.6f) { b->t = 0; rise(b->p[0] - cosf(b->face) * 40, b->p[2] - sinf(b->face) * 40, b->speed > 130 ? .55f : .30f); }
 }
 static void live(void) {
@@ -366,7 +414,10 @@ static void pose(const beast_t *b) {
         J(13, 0, .16f * sinf(w), .10f * r - .10f * (1 - r) + .04f * sinf(2 * st) * r - .55f * j_ + 1.1f * q); J(14, 0, .26f * sinf(w - .7f), .06f * sinf(w * .7f) - .25f * j_ + .3f * q); J(15, .30f * sinf(w - 1.4f), .30f * sinf(w - 1.4f), .16f * sinf(w * .7f - .9f) - .15f);
         if (puss.nap > .02f) { float z = puss.nap; J(13, 0, 1.4f * z, 1.3f * z); J(14, 0, 1.2f * z, .8f * z); J(15, 0, .8f * z, .3f * z); }
     } else {
-        float d = b->sink, st = b->t * 4, r = smooth(1, 2.4f, b->look), bobs = .03f * sinf(st * 2 * PI) * clampf(b->speed / 80, 0, 1); joint(k, 0, .02f * sinf(clock_ * 1.1f + b->own * 9), 0, -1.25f * d + b->lean, .06f * d, -.10f * d + (d > .5f ? .02f * sinf(clock_ * 7) : 0), 0, 1, 1); joint(k, 1, 0, b->look * .5f, .55f * r - .35f * d, bobs - .03f * r, -.06f * r, 0, 1, 1); J(2, 0, b->look * .62f, b->nod - .5f * d - .2f * r); J(3, 0, .12f * sinf(clock_ * 6) * (fmodf(clock_ + b->own * 13, 7) < .7f), .25f * d); J(4, 0, 0, 0); J(5, 0, 0, 0);
+        float d = b->sink, st = b->beat * 2 * PI, go = smooth(5, 60, b->speed), r = smooth(1, 2.4f, fabsf(b->look)), pump = .15f * sinf(st) * go * (1 - r), neck = b->ear + pump, sh = b->alarm * sinf(clock_ * 44);
+        joint(k, 0, .02f * sinf(clock_ * 1.1f + b->own * 9) + .045f * sinf(st) * go + .04f * sh, .05f * sinf(st + .7f) * go, -1.25f * d + b->lean + .05f * b->ear + .016f * sinf(2 * st) * go, .06f * d, -.10f * d + (d > .5f ? .02f * sinf(clock_ * 7) : 0), 0, 1, 1);
+        joint(k, 1, 0, b->look * .45f, .55f * r - .35f * d + neck, -.03f * r, -.06f * r + .014f * b->stand, 0, 1, 1); joint(k, 2, .55f * sh, b->look * .67f + .25f * b->alarm * sinf(clock_ * 44 + .9f), b->nod - .5f * d - .2f * r - neck, 0, .050f * b->stand, 0, 1, 1);
+        J(3, 0, .12f * sinf(clock_ * 6) * (fmodf(clock_ + b->own * 13, 7) < .7f) + .42f * b->curl * sinf(clock_ * 38), .25f * d + .10f * b->curl); { float up = b->count == PREEN ? r * (.16f + .05f * sinf(clock_ * 21)) : 0; J(4, b->look > 0 ? up : 0, 0, 0); J(5, b->look < 0 ? -up : 0, 0, 0); }
     }
     if (b->kind == SQUIRREL && (b->state == CLIMB || b->state == DOWN)) { float q = b->state == CLIMB ? -1.0f : 1.0f; F[0] = F[2] = 0; F[1] = q; U[0] = cosf(b->round_); U[1] = 0; U[2] = sinf(b->round_); }
     else { float tl = b->kind == RABBIT || b->kind == SQUIRREL || b->kind == HEDGEHOG || b->kind == FROG || b->kind == CAT ? b->tilt : 0, ct = cosf(tl), sn = sinf(tl); F[0] = c * ct; F[1] = -sn; F[2] = f * ct; U[0] = -c * sn; U[1] = -ct; U[2] = -f * sn; }
@@ -380,7 +431,7 @@ static GLuint prog; static struct { GLuint vao; int n, corners, furry; } shape_[
 static const char *VS =
 "#version 450 core\n"
 "layout(location=0) in vec3 pos; layout(location=1) in vec3 nrm; layout(location=2) in vec4 col; layout(location=3) in vec4 extra; layout(location=4) in vec4 bone; layout(location=5) in vec4 much;\n"
-"uniform mat3 u_r; uniform vec3 u_t, u_p, u_floor; uniform vec4 u_bone[54], u_own; uniform float u_coats, u_near;\n"
+"uniform mat3 u_r; uniform vec3 u_t, u_p, u_floor; uniform vec4 u_bone[54], u_own; uniform float u_coats, u_near; uniform vec2 u_flip; out float f_dry;\n"
 SUN_GLSL
 "out vec3 f_n, f_rest, f_restn, f_light; out vec4 f_col, f_extra; out float f_open, f_coat;\n"
 "void main() {\n"
@@ -388,16 +439,18 @@ SUN_GLSL
 "  float coat = float(gl_InstanceID) / max(u_coats, 1.0), fur = col.a * 255.0 / 2000.0; vec3 p = pos + (nrm + vec3(-0.75, -0.25, 0.0) * coat) * fur * coat;\n"      /* the hair lies backwards */
 "  vec3 w = vec3(dot(r[0], vec4(p, 1.0)), dot(r[1], vec4(p, 1.0)), dot(r[2], vec4(p, 1.0))), n = normalize(vec3(dot(r[0].xyz, nrm), dot(r[1].xyz, nrm), dot(r[2].xyz, nrm)));\n"
 "  if (fur <= 0.0 && gl_InstanceID > 0) { gl_Position = vec4(0.0); return; }\n"
+"  f_dry = u_flip.y > 0.0 ? u_flip.x - w.y : 1.0; if (u_flip.y > 0.0) w.y = 2.0 * u_flip.x - w.y;\n"        /* its mirror image: upside down below the water */
 "  vec3 v = u_r * w + u_t; gl_Position = vec4((u_p.xy * v.z + v.xy * u_p.z) / vec2(512.0, 256.0) - v.z, u_near > 0.0 ? 4.0 * v.z / (u_near + 0.02 * (v.z - (u_r * u_floor + u_t).z)) : 4.0, v.z);\n"
 "  f_open = 1.0 - (u_sunk.x > 0.5 ? max(sun_shadow(u_floor, vec3(0.0), u_own.y * 6.0, 5), 0.0) : 0.0); f_light = u_sunk.x > 0.5 ? mix(u_dark, u_lit, f_open) : vec3(1.0);\n"
 "  f_n = n; f_rest = pos; f_restn = nrm; f_col = col; f_extra = extra * 255.0; f_coat = coat;\n"
 "}\n";
 static const char *FS =
 "#version 450 core\n"
-"in vec3 f_n, f_rest, f_restn, f_light; in vec4 f_col, f_extra; in float f_open, f_coat; out vec4 o; uniform vec3 u_sunny, u_eye; uniform vec4 u_own; uniform int u_kind;\n"
+"in vec3 f_n, f_rest, f_restn, f_light; in vec4 f_col, f_extra; in float f_open, f_coat; out vec4 o; uniform vec3 u_sunny, u_eye; uniform vec4 u_own; uniform int u_kind; uniform vec2 u_flip; in float f_dry;\n"
 "float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\n"
 "float noise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }\n"
 "void main() {\n"
+"  if (f_dry < 0.0) discard;\n"
 "  vec3 c = f_col.rgb, n = normalize(f_n), r = f_rest; float gloss = f_extra.x / 255.0, tag = f_extra.y / 100.0, a = 0.0, glow = 0.0; vec4 cateye = vec4(0.0); int what = int(f_extra.z / 40.0 + 0.5); bool back = dot(n, u_eye) > 0.0;\n"
 "  if (f_coat > 0.0) { float len = 0.45 + 0.55 * h3(floor(r * vec3(74.0, 92.0, 92.0))); if (f_coat > len) discard; }\n"
 "  if (what == 0) {\n"
@@ -435,7 +488,11 @@ static const char *FS =
 "      if (bill) c = hen ? mix(vec3(0.86, 0.52, 0.20), vec3(0.28, 0.20, 0.14), smoothstep(0.35, 0.65, noise(r * 24.0))) : vec3(0.93, 0.76, 0.22);\n"
 "      else if (hen) { float scale_ = smoothstep(0.25, 0.75, abs(fract(r.x * 13.0 + 0.6 * m + 0.35 * sin(r.y * 40.0)) - 0.5) * 2.0); c = mix(vec3(0.42, 0.30, 0.20), vec3(0.66, 0.51, 0.35), 0.25 + 0.45 * scale_ * (0.6 + 0.5 * m) + 0.25 * fine); if (high) { c = mix(vec3(0.72, 0.57, 0.40), vec3(0.45, 0.32, 0.20), m); c = mix(c, vec3(0.26, 0.18, 0.12), 0.8 * max(smoothstep(0.415, 0.435, r.y), 1.0 - smoothstep(0.008, 0.016, abs(r.y - 0.402 )))); } if (r.x < -0.47) c = mix(c, vec3(0.88, 0.80, 0.68), 0.6); }\n"
 "      else { c = mix(vec3(0.80, 0.80, 0.79), vec3(0.62, 0.62, 0.62), fine); if (wing) c = mix(vec3(0.55, 0.49, 0.44), vec3(0.42, 0.37, 0.33), smoothstep(0.6, 1.0, abs(fract(r.x * 9.0 + r.y * 6.0) - 0.5) * 2.0)); if (r.x > 0.115 + 0.12 * (r.y - 0.05)) c = vec3(0.44, 0.24, 0.15) * (0.86 + 0.3 * m); if (r.x < -0.335 && !wing) c = r.x < -0.455 ? vec3(0.95) : vec3(0.08, 0.09, 0.10); float y = r.y - 0.205 - (r.x - 0.24) * 0.25; if (r.x > 0.17 && y > 0.0) c = y < 0.026 ? vec3(0.97) : vec3(0.05, 0.36, 0.20); if (r.x > 0.17 && y > 0.026) { gloss = 0.7; c = mix(c, vec3(0.10, 0.22, 0.42), 0.6 * smoothstep(0.1, 0.8, dot(n, normalize(vec3(-0.5, -0.4, 0.3))))); } }\n"
-"      if (wing && r.x < -0.13 && r.x > -0.235 && r.y > 0.10 && r.y < 0.165) { c = vec3(0.16, 0.30, 0.72); if (r.x > -0.146 || r.x < -0.219) c = vec3(0.96); }\n"
+"      if (wing) {\n"        /* the mirror on its wing: the ends of a few feathers low at the back of the folded wing, blue that shimmers, with a fine black and white edge before and behind */
+"        vec2 p = vec2(r.x + 0.235, r.y - 0.132), q = vec2(abs(p.x + 0.75 * p.y), p.y - 0.16 * p.x); float soft = max(0.004, fwidth(r.x) * 0.8), tall = 1.0 - smoothstep(0.030 - soft, 0.030 + soft, abs(q.y)), sheen = 0.5 + 0.5 * dot(n, normalize(vec3(0.5, -0.8, 0.2)));\n"
+"        vec3 blue = mix(vec3(0.12, 0.19, 0.46), vec3(0.20, 0.36, 0.72), sheen) * (0.84 + 0.22 * smoothstep(0.2, 0.8, abs(fract(q.y * 62.0) - 0.5) * 2.0));\n"
+"        c = mix(c, vec3(0.86, 0.85, 0.82), 0.95 * tall * (1.0 - smoothstep(0.077 - soft, 0.077 + soft, q.x))); c = mix(c, vec3(0.10, 0.09, 0.10), tall * (1.0 - smoothstep(0.053 - soft, 0.053 + soft, q.x))); c = mix(c, blue, tall * (1.0 - smoothstep(0.047 - soft, 0.047 + soft, q.x)));\n"
+"      }\n"
 "    }\n"
 "    c *= mix(0.70, 1.06, f_col.a > 0.0 ? smoothstep(-0.1, 0.8, f_coat + (f_col.a * 255.0 / 2000.0 < 0.012 ? 0.5 : 0.0)) : 0.94); if (cateye.a > 0.0) { c = mix(c, cateye.rgb, cateye.a); glow = 0.25; }\n"
 "  } else if (what == 1) c = tag < 0.6 ? mix(vec3(0.27, 0.19, 0.12), vec3(0.92, 0.82, 0.64), smoothstep(0.25, 0.5, tag)) : mix(vec3(0.92, 0.82, 0.64), vec3(0.24, 0.17, 0.11), smoothstep(0.66, 0.84, tag));\n"
@@ -443,7 +500,7 @@ static const char *FS =
 "  if (back) n = -n; float d = dot(n, normalize(u_sunny)), sky = 0.5 - 0.5 * n.y, form = 0.64 + 0.22 * sky + 0.34 * max(d, 0.0) * mix(0.35, 1.0, f_open) + glow * 0.3;\n"
 "  vec3 h = normalize(normalize(u_sunny) - u_eye); float shine = gloss * (pow(max(dot(n, h), 0.0), what == 2 ? 60.0 : 26.0) * (what == 2 ? 1.1 : 0.42) * mix(0.35, 1.0, f_open) + 0.08 * sky);\n"
 "  if (what == 2) shine += gloss * 0.7 * smoothstep(0.90, 0.95, dot(n, normalize(vec3(-0.25, -0.85, -0.3) - 0.8 * u_eye)));\n"
-"  c = c * f_light * form * mix(vec3(0.94, 0.97, 1.03), vec3(1.0), clamp(d, 0.0, 1.0)) + shine * mix(vec3(1.0), f_light, 0.7); c *= 1.0 + u_own.z * (u_kind == 4 ? 0.75 : 0.4); c += u_own.z * (u_kind == 4 ? 0.035 : 0.02) * vec3(0.62, 0.72, 0.90) * sky; o = vec4(min(c, vec3(1.0)), a);\n"
+"  c = c * f_light * form * mix(vec3(0.94, 0.97, 1.03), vec3(1.0), clamp(d, 0.0, 1.0)) + shine * mix(vec3(1.0), f_light, 0.7); c *= 1.0 + u_own.z * (u_kind == 4 ? 0.75 : 0.4); c += u_own.z * (u_kind == 4 ? 0.035 : 0.02) * vec3(0.62, 0.72, 0.90) * sky; o = vec4(min(c, vec3(1.0)), u_flip.y > 0.0 ? 1.0 : a);\n"
 "}\n";
 static int shaped(int s) {        /* its body is on the card? */
     GLuint b[2]; int i, nskin_, n; const skin_t *k; if (shape_[s].n) return shape_[s].n > 0;
@@ -468,14 +525,15 @@ void critters_step(const view_t *v) {
     hero_speed += (hypotf(p[0] - hero[0], p[2] - hero[2]) / (d ? d : 1) * 60 - hero_speed) * .2f; memcpy(hero, p, 12); for (; d; d--) live();
     if (getenv("HMBTN_CRITTERLOG") && vblank_count % 60 < 2) for (k = 0; k < MOST; k++) if (beast[k].state) rt_log("animal %d: kind %d does %d at %.0f %.0f %.0f, he %.0f away%s\n", k, beast[k].kind, beast[k].state, beast[k].p[0], beast[k].p[1], beast[k].p[2], hero_far(beast[k].p), seen(beast[k].p, 10) ? ", in sight" : "");
 }
+static float flip_[2];        /* the ducks upside down: at which height the water is, 1 */
 static void paint(const view_t *v, int sunny, int over, int from, int to) {
     static const float still[3] = { -.60f, -.75f, -.28f }; const float *s = sunny ? sun_dir : still; int i, on = 0; (void)v;
     for (i = from; i < to; i++) {
-        const beast_t *b = &beast[i]; int coats; if (!b->state || (b->kind == DRAGONFLY) != over || (b->state == HIDDEN && b->kind != CRAB) || (b->kind == CRAB && b->sink > .98f) || !seen(b->p, 60) || !shaped(b->kind)) continue;
+        const beast_t *b = &beast[i]; int coats; if (!b->state || (b->kind == DRAGONFLY) != over || (b->state == HIDDEN && b->kind != CRAB) || (b->kind == CRAB && b->sink > .98f) || (flip_[1] > 0 && b->kind != DUCK) || !seen(b->p, 60) || !shaped(b->kind)) continue;
         if (!on) {
             on = 1; gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL);
             gl.UseProgram(prog); gl.UniformMatrix3fv(gl.GetUniformLocation(prog, "u_r"), 1, 1, v->m); gl.Uniform3f(gl.GetUniformLocation(prog, "u_t"), v->t[0], v->t[1], v->t[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_p"), v->ox, v->oy, v->h);
-            gl.Uniform3f(gl.GetUniformLocation(prog, "u_sunny"), s[0], s[1], s[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_eye"), v->m[6], v->m[7], v->m[8]); if (sunny) sun_uniforms(prog); else gl.Uniform4f(gl.GetUniformLocation(prog, "u_sunk"), 0, 1, 1, 1);
+            gl.Uniform3f(gl.GetUniformLocation(prog, "u_sunny"), s[0], s[1], s[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_eye"), v->m[6], flip_[1] > 0 ? -v->m[7] : v->m[7], v->m[8]); gl.Uniform2f(gl.GetUniformLocation(prog, "u_flip"), flip_[0], flip_[1]); if (sunny) sun_uniforms(prog); else gl.Uniform4f(gl.GetUniformLocation(prog, "u_sunk"), 0, 1, 1, 1);
         }
         pose(b); coats = shape_[b->kind].furry ? 14 : 1;
         gl.Uniform4fv(gl.GetUniformLocation(prog, "u_bone"), kinds[b->kind].nbone * 3, bone[0]); gl.Uniform4f(gl.GetUniformLocation(prog, "u_own"), b->kind == DUCK ? (i % 3 ? .9f : .1f) : b->kind == CAT ? (float)b->count : b->own, fmodf(b->own * 7.7f, 1), minutes >= 720 ? smooth(1080, 1200, (float)minutes) : 1 - smooth(290, 380, (float)minutes), b->kind == CAT ? puss.nap : 0); gl.Uniform1i(gl.GetUniformLocation(prog, "u_kind"), b->kind); gl.Uniform1f(gl.GetUniformLocation(prog, "u_coats"), (float)(coats - 1)); gl.Uniform3f(gl.GetUniformLocation(prog, "u_floor"), b->p[0], b->p[1] - b->size * .25f, b->p[2]);
@@ -494,6 +552,20 @@ void critters_draw(const view_t *v, int sunny) {
     }
     if (n) wings_shadows(v, sunny, (const float (*)[8])who, n);
     paint(v, sunny, 0, 0, MOST);
+}
+/* the ducks as the water shows them, on a sheet of their own; where each of them is: x, z, how far around it nothing else is mirrored */
+GLuint critters_mirror(const view_t *v, int w, int h, int sunny, float level, float at[3][4]) {
+    static GLuint fbo, tex, dep; static int tw, th; static const float none[4] = { 0, 0, 0, 0 }; int i, n = 0; if (!critters_ready()) return 0;
+    for (i = 0; i < MOST && n < 3; i++) if (beast[i].state && beast[i].kind == DUCK && seen(beast[i].p, 60)) { at[n][0] = beast[i].p[0]; at[n][1] = beast[i].p[2]; at[n][2] = beast[i].size * .72f; at[n][3] = beast[i].size * .60f; n++; }
+    if (!n) return 0;
+    if (w != tw || h != th) {
+        if (tex) { gl.DeleteTextures(1, &tex); gl.DeleteTextures(1, &dep); } if (!fbo) gl.GenFramebuffers(1, &fbo); gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl.GenTextures(1, &tex); gl.BindTexture(GL_TEXTURE_2D, tex); gl.TexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h); gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl.GenTextures(1, &dep); gl.BindTexture(GL_TEXTURE_2D, dep); gl.TexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT32F, w, h);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0); gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dep, 0); tw = w; th = h;
+    }
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo); gl.Disable(GL_SCISSOR_TEST); gl.DepthMask(1); gl.ClearBufferfv(GL_COLOR, 0, none); gl.ClearBufferfv(GL_DEPTH, 0, none);
+    flip_[0] = level; flip_[1] = 1; paint(v, sunny, 0, 0, MOST); flip_[0] = flip_[1] = 0; return tex;
 }
 void critters_over(const view_t *v, int sunny) { paint(v, sunny, 1, 0, MOST); }
 void critters_puss(const view_t *v, int sunny, const puss_t *c) {

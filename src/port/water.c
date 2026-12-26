@@ -200,7 +200,8 @@ static const char *FS =
 HEAD SUN_GLSL TREE_SHADOW_GLSL WIND_GLSL RAINBOW_GLSL
 "in vec3 f_w; out vec4 o;\n"
 "layout(binding=1) uniform sampler2D u_depth; layout(binding=2) uniform sampler2D u_scene; layout(binding=6) uniform sampler2D u_shown; layout(binding=10) uniform sampler2D u_noise;\n"
-"layout(binding=11) uniform sampler2D u_skin; layout(binding=12) uniform sampler2D u_under; layout(binding=13) uniform sampler2D u_shade; uniform vec4 u_rise[4]; uniform int u_fish;\n"      /* fish: their colour, how deep, their shadow on the bed; where one has touched the surface */
+"layout(binding=11) uniform sampler2D u_skin; layout(binding=12) uniform sampler2D u_under; layout(binding=13) uniform sampler2D u_shade; uniform vec4 u_rise[4], u_wake[3];\n"
+"layout(binding=14) uniform sampler2D u_ducks; uniform vec4 u_duck[3]; uniform int u_nducks; uniform int u_fish;\n"        /* the ducks upside down, and where they are */      /* fish: their colour, how deep, their shadow on the bed; where one has touched the surface */
 "uniform vec3 u_org, u_sunny, u_bank; uniform vec4 u_day, u_mood, u_lamp; uniform vec3 u_glow;\n"        /* u_day: sunlight, clouds, seconds, size of a dot; u_mood: storm, winter, rain, lightning */
 "uint h1(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ x >> 16; }\n"
 "vec4 h4(ivec2 p, uint s) { uint x = h1(uint(p.x + 40000) * 7919u + uint(p.y + 40000) * 104729u + s), y = h1(x + 0x9E3779B9u); return vec4(x & 0xFFFFu, x >> 16, y & 0xFFFFu, y >> 16) / 65535.0; }\n"
@@ -310,6 +311,8 @@ HEAD SUN_GLSL TREE_SHADOW_GLSL WIND_GLSL RAINBOW_GLSL
 "  ivec2 px = ivec2(gl_FragCoord.xy); float zs = away(px); float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832;\n"
 "  vec3 g = waves(s, f_w.xz); float rough = mix(0.036, 0.056, smoothstep(0.0, 120.0, s.z)) * (1.0 + 1.1 * u_mood.x + 0.3 * u_mood.z); vec2 slope = (g.x * dir + g.y * vec2(-dir.y, dir.x)) * rough;\n"
 "  for (int i = 0; i < 4; i++) { vec2 e = f_w.xz - u_rise[i].xy; float d = length(e), a = u_rise[i].z, q = d - a * 95.0; if (u_rise[i].w > 0.0 && q > -75.0 && q < 25.0) slope += e / max(d, 1.0) * sin(q * 0.16) * smoothstep(-75.0, -20.0, q) * (1.0 - smoothstep(5.0, 25.0, q)) * u_rise[i].w * 0.30 * max(1.0 - a / 2.6, 0.0); }\n"
+"  for (int i = 0; i < 3; i++) if (u_wake[i].w > 0.02) { vec2 d = vec2(cos(u_wake[i].z), sin(u_wake[i].z)), sd = vec2(-d.y, d.x), e = f_w.xz - u_wake[i].xy; float w = u_wake[i].w, l = 95.0 - dot(e, d), c = dot(e, sd), m = abs(c), L = 230.0 + 330.0 * w, q = m - l * 0.36 - 16.0 + 9.0 * texture(u_noise, f_w.xz / 520.0 + 0.1).z * smoothstep(20.0, 200.0, l);\n"        /* the V that follows a duck */
+"    if (l > 0.0 && l < L && q < 20.0) { float fade = (1.0 - l / L) * smoothstep(0.0, 45.0, l) * w; slope += (sd * sign(c) * 0.93 + d * 0.36) * sin(q * 0.14) * smoothstep(-95.0, -12.0, q) * (1.0 - smoothstep(4.0, 20.0, q)) * fade * 0.46 + d * sin(l * 0.105) * smoothstep(0.0, -45.0, q) * smoothstep(150.0, 230.0, l) * fade * 0.16; } }\n"
 "  vec3 n = normalize(vec3(-slope.x, -1.0, -slope.y));\n"
 /* the light */
 "  vec3 L = u_sunny; float dark = 0.0; if (u_sunk.x > 0.5) dark = max(sun_shadow(f_w + vec3(0.0, -8.0, 0.0), vec3(0.0, -1.0, 0.0), noise, 16), sun_cards(f_w + vec3(0.0, -6.0, 0.0), noise, 12)); else dark = 0.85 * tree_shadow(f_w);\n"
@@ -352,8 +355,10 @@ HEAD SUN_GLSL TREE_SHADOW_GLSL WIND_GLSL RAINBOW_GLSL
 "  vec3 M = reflect(V, normalize(vec3(n.x * 0.8, n.y, n.z * 0.8))); M.y = min(M.y, -0.05); M = normalize(M); vec3 sky = mix(mix(vec3(0.62, 0.80, 0.98), vec3(0.20, 0.47, 0.90), clamp(-M.y, 0.0, 1.0)), vec3(0.62, 0.68, 0.74) * mix(1.0, 0.7, u_mood.x), u_day.y);\n"
 "  sky = lin(mix(sky, vec3(0.97), (1.0 - u_day.y) * 0.75 * smoothstep(0.15, 0.9, texture(u_noise, (f_w.xz + M.xz / -M.y * 2600.0) / 9000.0 + u_day.z * 0.0008).z))) * mix(0.55, 1.0, u_day.x); if (cave) sky = vec3(0.010, 0.013, 0.016) * (u_lamp.w > 0.0 ? 1.0 : 6.0);\n"
 "  float hit = 0.0; vec3 mir = vec3(0.0); { vec3 vm = u_r * M; float t = 14.0; for (int i = 0; i < 40 && hit == 0.0; i++) { t *= 1.106; vec3 q = v + vm * (t); vec2 e = (u_p.xy + q.xy * u_p.z / q.z) * u_org.z - u_org.xy; if (any(lessThan(e, vec2(1.0))) || any(greaterThan(e, vec2(textureSize(u_depth, 0)) - 2.0))) break;\n"
-"    float z = away(ivec2(e)); if (z < q.z && q.z - z < 60.0 + t * 0.35) { mir = lin(texelFetch(u_scene, ivec2(e), 0).rgb); vec2 edge = smoothstep(vec2(0.0), vec2(60.0), min(e, vec2(textureSize(u_depth, 0)) - e)); hit = edge.x * edge.y * (1.0 - smoothstep(500.0, 780.0, t)); } } }\n"
-"  float F = clamp(0.055 + 1.35 * pow(1.0 - max(dot(-V, n), 0.0), 4.0), 0.0, 1.0) * smoothstep(0.0, 14.0, seen); c = mix(c, mix(sky, mir * 0.92, hit), F * mix(1.0, 1.9, hit));\n"
+"    float z = away(ivec2(e)); bool duck = false; for (int k = 0; k < u_nducks; k++) { vec3 hq = f_w + M * t; if (length(hq.xz - u_duck[k].xy) < u_duck[k].z && f_w.y - hq.y < u_duck[k].w) duck = true; } if (!duck && z < q.z && q.z - z < 60.0 + t * 0.35) { mir = lin(texelFetch(u_scene, ivec2(e), 0).rgb); vec2 edge = smoothstep(vec2(0.0), vec2(60.0), min(e, vec2(textureSize(u_depth, 0)) - e)); hit = edge.x * edge.y * (1.0 - smoothstep(500.0, 780.0, t)); } } }\n"
+"  vec3 image = mix(sky, mir * 0.92, hit); if (u_nducks > 0) { vec2 sz = vec2(textureSize(u_ducks, 0)), e = (gl_FragCoord.xy + slope * vec2(1.0, 1.7) * 150.0 / u_day.w) / sz, d = 4.5 / u_day.w / sz; vec4 m = texture(u_ducks, e) * 0.36 + 0.16 * (texture(u_ducks, e + d) + texture(u_ducks, e - d) + texture(u_ducks, e + vec2(d.x, -d.y)) + texture(u_ducks, e - vec2(d.x, -d.y)));\n"
+"    if (m.a > 0.003) { image = mix(image, lin(m.rgb / m.a) * 0.92, m.a); hit = max(hit, m.a); } }\n"
+"  float F = clamp(0.055 + 1.35 * pow(1.0 - max(dot(-V, n), 0.0), 4.0), 0.0, 1.0) * smoothstep(0.0, 14.0, seen); c = mix(c, image, F * mix(1.0, 1.9, hit));\n"
 "#ifdef SEA\n"
 "  float calm_ = 0.10;\n"
 "#else\n"
@@ -364,7 +369,7 @@ HEAD SUN_GLSL TREE_SHADOW_GLSL WIND_GLSL RAINBOW_GLSL
 "  vec4 q1 = texture(u_noise, (vec2(s.x - 170.0 * RUN * u_day.z, s.y)) / vec2(330.0, 210.0)), q2 = texture(u_noise, (vec2(s.y, s.x - 120.0 * RUN * u_day.z)) / vec2(190.0, 260.0)); vec2 ts = (q1.x * dir + q1.y * vec2(-dir.y, dir.x) + q2.y * dir + q2.x * vec2(-dir.y, dir.x)) * 0.15 + slope * 2.4;\n"
 "  float glint = pow(max(dot(reflect(V, normalize(vec3(-ts.x, -1.0, -ts.y))), L), 0.0), 120.0); c += vec3(1.0, 0.96, 0.86) * warm * glint * 5.0 * sun * smoothstep(2.0, 20.0, seen);\n"
 /* where it touches the stones: a thin bright line that comes and goes */
-"  float lap = seen - 5.0 - 5.0 * sin(s.x * 0.013 + 2.0 * g.z + u_day.z * 1.7); if (shore) c = mix(c, light * vec3(0.80, 0.88, 0.90), 0.45 * smoothstep(-5.0, 0.0, lap) * (1.0 - smoothstep(1.0, 9.0, lap)) * smoothstep(-0.5, 0.7, g.z + 0.4));\n"
+"  float lap = seen - 5.0 - 5.0 * sin(s.x * 0.013 + 2.0 * g.z + u_day.z * 1.7), surf = 0.45; for (int k = 0; k < u_nducks; k++) if (length(f_w.xz - u_duck[k].xy) < u_duck[k].z) surf = 0.07; if (shore) c = mix(c, light * vec3(0.80, 0.88, 0.90), surf * smoothstep(-5.0, 0.0, lap) * (1.0 - smoothstep(1.0, 9.0, lap)) * smoothstep(-0.5, 0.7, g.z + 0.4));\n"
 "  if (u_mood.x > 0.0) c = mix(c, light * vec3(0.72, 0.78, 0.80), 0.5 * u_mood.x * smoothstep(1.15, 2.1, g.z) * smoothstep(20.0, 120.0, s.z));\n"
 "  if (u_mood.z > 0.0) { float r = rings(f_w.xz, 135.0, 1.35) + 0.8 * rings(f_w.xz + 61.0, 84.0, 1.8); c = c * (1.0 - 0.30 * clamp(-r, 0.0, 1.0)) + vec3(0.30, 0.38, 0.44) * clamp(r, 0.0, 1.0); }\n"
 "#ifndef SEA\n"
@@ -465,7 +470,7 @@ int water_iced(float x, float z) {
 }
 static void ice_uniforms(GLuint p) { float w = ice_wide(); gl.Uniform4f(gl.GetUniformLocation(p, "u_ice"), w, -0.8f * thaw_share(), 0, 0); gl.Uniform4f(gl.GetUniformLocation(p, "u_warm"), -9000, 6460, !on_farm() && lake.place == 12 ? 1500 : 0, 0); }
 void water_draw(const view_t *v, GLuint fbo, int w, int h, int sunny, int trees) {
-    static const float still[3] = { -0.60f, -0.75f, -0.28f }; const float *s = sunny ? sun_dir : still; int wt = RD16(WEATHER), see[3] = { nway > 1 && in_sight(v), pool_in_sight(v), 0 }, i, nfish = 0; GLuint skin[3] = { 0, 0, 0 }; float rise[4][4];
+    static const float still[3] = { -0.60f, -0.75f, -0.28f }; const float *s = sunny ? sun_dir : still; int wt = RD16(WEATHER), see[3] = { nway > 1 && in_sight(v), pool_in_sight(v), 0 }, i, nfish = 0; GLuint skin[3] = { 0, 0, 0 }, ducks = 0; float rise[4][4], duck_at[3][4] = { { 0 } };
     if (!on_farm()) { see[0] = see[1] = 0; if (lake.on && lake_ready()) { lake_upload(); see[2] = points_in_sight(v, lake.corner, lnv, 3, 18) || points_in_sight(v, lake.fall, lake.nfallv, FV, 5); } }
     if (!see[0] && !see[1] && !see[2]) return;
     if (w != tw || h != th) {
@@ -477,18 +482,19 @@ void water_draw(const view_t *v, GLuint fbo, int w, int h, int sunny, int trees)
     }
     gl.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo); gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, rfbo); gl.Disable(GL_SCISSOR_TEST); gl.DepthMask(1); gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     if (fish_ready()) nfish = fish_draw(v, w, h, s, skin);
+    if (see[2]) ducks = critters_mirror(v, w, h, sunny, lake.level - LIFT, duck_at);
     fish_rises(rise); jump_rises(rise); critters_rises(rise); swallows_rises(rise);
     gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
     if (pool.fresh) { pool.fresh = 0; gl.BindTexture(GL_TEXTURE_2D, t_pool); gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4); gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, POOL, POOL, GL_RG, GL_FLOAT, pool.map); }
     if (fresh) { fresh = 0; gl.BindTexture(GL_TEXTURE_2D, t_way); gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4); gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, nway, 1, GL_RGBA, GL_FLOAT, way); }
     gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL); gl.DepthMask(1);
     for (i = 0; i < 3; i++) if (see[i]) {
-    GLuint prog = i == 2 ? lprog[lake.sea] : progs[i];
+    GLuint prog = i == 2 ? lprog[lake.sea] : progs[i]; float wake[3][4] = { { 0 } }; if (i == 2) critters_wakes(wake); gl.UseProgram(prog); gl.Uniform1i(gl.GetUniformLocation(prog, "u_nducks"), i == 2 && ducks ? 3 : 0); if (i == 2 && ducks) { gl.Uniform4fv(gl.GetUniformLocation(prog, "u_duck"), 3, duck_at[0]); gl.ActiveTexture(GL_TEXTURE14); gl.BindTexture(GL_TEXTURE_2D, ducks); gl.ActiveTexture(GL_TEXTURE0); }
     gl.UseProgram(prog); wind_uniforms(prog);
     if (sunny) sun_uniforms(prog); else gl.Uniform4f(gl.GetUniformLocation(prog, "u_sunk"), 0, 1, 1, 1);
     if (trees && !sunny) tree_shadow_uniforms(prog); else gl.Uniform1i(gl.GetUniformLocation(prog, "u_trees"), 0);
     gl.UniformMatrix3fv(gl.GetUniformLocation(prog, "u_r"), 1, 1, v->m); gl.Uniform3f(gl.GetUniformLocation(prog, "u_t"), v->t[0], v->t[1], v->t[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_p"), v->ox, v->oy, v->h);
-    gl.Uniform4f(gl.GetUniformLocation(prog, "u_way"), x0, 1 / (MOST * STEP), (i ? pool.level : level) - LIFT, MOST); if (i == 2) { gl.Uniform4f(gl.GetUniformLocation(prog, "u_pool"), lake.x0 - lake.cell / 2, lake.z0 - lake.cell / 2, lake.w * lake.cell, lake.h * lake.cell); gl.Uniform4fv(gl.GetUniformLocation(prog, "u_foot"), 1, lake.foot[0]); } else gl.Uniform4f(gl.GetUniformLocation(prog, "u_pool"), pool.x0, pool.z0, pool.wide, pool.long_); gl.Uniform1i(gl.GetUniformLocation(prog, "u_fish"), nfish); gl.Uniform4fv(gl.GetUniformLocation(prog, "u_rise"), 4, rise[0]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s);
+    gl.Uniform4fv(gl.GetUniformLocation(prog, "u_wake"), 3, wake[0]); gl.Uniform4f(gl.GetUniformLocation(prog, "u_way"), x0, 1 / (MOST * STEP), (i ? pool.level : level) - LIFT, MOST); if (i == 2) { gl.Uniform4f(gl.GetUniformLocation(prog, "u_pool"), lake.x0 - lake.cell / 2, lake.z0 - lake.cell / 2, lake.w * lake.cell, lake.h * lake.cell); gl.Uniform4fv(gl.GetUniformLocation(prog, "u_foot"), 1, lake.foot[0]); } else gl.Uniform4f(gl.GetUniformLocation(prog, "u_pool"), pool.x0, pool.z0, pool.wide, pool.long_); gl.Uniform1i(gl.GetUniformLocation(prog, "u_fish"), nfish); gl.Uniform4fv(gl.GetUniformLocation(prog, "u_rise"), 4, rise[0]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s);
     gl.Uniform3f(gl.GetUniformLocation(prog, "u_sunny"), s[0], s[1], s[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_bank"), bank[0], bank[1], bank[2]);
     rainbow_uniforms(prog); { float la[4] = { 0 }, gl_[3] = { 1, 1, 1 }; if (i == 2 && cave_here() && !rooms_lantern(la, &la[3], gl_)) la[3] = -1; gl.Uniform4fv(gl.GetUniformLocation(prog, "u_lamp"), 1, la); gl.Uniform3fv(gl.GetUniformLocation(prog, "u_glow"), 1, gl_); }
     gl.Uniform4f(gl.GetUniformLocation(prog, "u_day"), sunny ? sun_power : 1, wt && !cave_here() ? 1.0f : 0.0f, (vblank_count % 1000000) / 60.0f, 11.6f / v->s);

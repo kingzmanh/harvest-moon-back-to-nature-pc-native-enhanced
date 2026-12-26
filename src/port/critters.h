@@ -9,6 +9,8 @@ void critters_over(const view_t *v, int sunny);     /* after it: what flies over
 typedef struct { float p[3], face, run, beat, look, eat, joy, held, near_, up, low, bow, reach, air, rear, paw, wash, nap; int coat; } puss_t;      /* near_: as if so far away, 0 as it is */
 void critters_puss(const view_t *v, int sunny, const puss_t *c);     /* the cat of the farm (cat.c) in the round */
 void critters_rises(float r[4][4]);         /* where one of them has touched the water; in the places that the fish leave free */
+void critters_wakes(float w[3][4]);         /* the ducks that swim: x, z, which way, how strongly */
+GLuint critters_mirror(const view_t *v, int w, int h, int sunny, float level, float at[3][4]);       /* the ducks upside down in the water, and where they are */
 /* from others, for them */
 void wings_box(float b[4]);                 /* wings.c: the land, from x, z to x, z */
 int  wings_grass(float x, float z);

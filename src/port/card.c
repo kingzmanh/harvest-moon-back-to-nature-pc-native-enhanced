@@ -300,6 +300,9 @@ OVL_HOOK(11, 80104a90, farm_startup) {
     if (!start_by_tree) return;
     start_by_tree = 0;
     if (getenv("HMBTN_FARMMAP")) WR16(0x80070CF2, atoi(getenv("HMBTN_FARMMAP")) & 3);        /* tests: one of the 24 farms, building stage x 4 + season */
+    if (getenv("HMBTN_FARMMAP") && RD16(0x80070CF2) == 3) {     /* tests: winter begins as in the game (field_daily_tick): no weeds, no crops; it shows none of them, but they would be in his way */
+        int i; for (i = 0; i < 25 * 45; i++) { u32 a = 0x80071DFCu + (u32)i * 8; int v = RD16(a); if (v == 0x40 || (v >= 0x22 && v <= 0x30)) { WR16(a, v == 0x40 ? 0x167 : 0x168); WR16(a + 2, RD16(a)); WR16(a + 4, 0); WR16(a + 6, 0); } }
+    }
     WR32(0x800A046C, getenv("HMBTN_FARMMAP") ? (u32)atoi(getenv("HMBTN_FARMMAP")) : RD16(0x80070CF2));             /* the farm of this season, not the house */
     if (getenv("HMBTN_FARMMAP")) WR32(0x800A0470, atoi(getenv("HMBTN_FARMMAP")));         /* tests: a hole in a mine leads from here to the next */
     if (getenv("HMBTN_DAY")) WR16(0x80070CF4, atoi(getenv("HMBTN_DAY")) - 1);        /* tests: that day of the month */
