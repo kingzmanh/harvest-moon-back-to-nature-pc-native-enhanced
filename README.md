@@ -5,9 +5,9 @@ The game's own code is translated to C ahead of time and compiled into `hmbtn.ex
 **Every new thing can be [switched off](#switching-things-off)**, one by one or all together, down to the picture of the console.
 No game data is included: you supply your own copy of the disc.
 
-https://github.com/user-attachments/assets/68842702-3120-4e1b-ad8e-8d6be87346de
+https://github.com/user-attachments/assets/353053f0-96b3-42f3-942a-c8c4c95c6bab
 
-[The trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Trailer.mp4) (86 MB)
+[The trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Trailer.mp4) (89 MB)
 
 | | |
 |---|---|
