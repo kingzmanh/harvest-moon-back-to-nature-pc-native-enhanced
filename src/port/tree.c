@@ -514,6 +514,8 @@ void tree_area(u32 tmd) {
     if (tmd != area.tmd || sum != area.sum) { area.tmd = tmd; area.sum = sum; area.tries = 0; area.n = hides.n = 0; if (!on_farm()) listed(tmd, sum); }
     if (on_farm() && !area.n && area.tries < 40) { area.tries++; find(tmd); if (hides.n) qsort(hides.e, (size_t)hides.n, sizeof *hides.e, by_object); }        /* the leaves' picture may arrive a little later */
 }
+/* which old trees are out: snow and shadows laid before that was known are laid again */
+u32 tree_out(void) { return gpu_gl && port_trees ? (u32)hides.n * 8191u + (u32)area.n * 131u : 0; }
 /* The sky above the summit is painted on a wall that is just wide enough for the old screen. In the
  * wide picture it goes on: what stands at one end of it is drawn again, behind it, at the other. */
 #define SKY_WIDE 8499

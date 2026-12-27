@@ -82,7 +82,7 @@ HOOK_FN(8001c0d4, model_draw_visible) {
     in_visible = in_area = 0;
 }
 int area_drawn(void) { return in_area; }
-void tree_model_object(void);
+void tree_model_object(void); u32 tree_out(void);
 HOOK_FN(8001c37c, model_draw_tmd_object) {      /* the first object of an area: the camera is set by now */
     if (in_visible) { gte_camera(&shown[nshown - 1].cam); shown[nshown - 1].have_cam = 1; in_visible = 0; }
     if (!in_area) sun_model(A0, A1);
@@ -698,10 +698,11 @@ void grass_draw(void) {
         if (!outdoors() && RD16(AREA_PLACE) != 6 && mud_here()) { view_t vw; see(&s->cam, &vw); glr_flush(); mud_draw(&vw, glr_shown_fbo(), vw.x1 * vw.s, vw.y1 * vw.s, (vw.x2 - vw.x1) * vw.s, (vw.y2 - vw.y1) * vw.s, 0); gl.DepthFunc(GL_ALWAYS); if (!room && !inside && !water) continue; }
         if (inside) { view_t vw; see(&s->cam, &vw); glr_flush(); in_hands(&vw); if (!room) lamp_inside(&vw); if (!room && !water) continue; }
         if (room) { view_t vw; see(&s->cam, &vw); glr_flush(); rooms_draw(s->tmd, checksum(s->tmd), &vw); if (inside) lamp_inside(&vw); if (!water) continue; }
-        if (sunny || lights) sun_area(s->tmd, checksum(s->tmd));
+        tree_area(s->tmd);        /* the place is only known since the model was drawn: before snow is laid on it, the old trees must be out */
+        if (sunny || lights) sun_area(s->tmd, checksum(s->tmd) + tree_out());
         if (lights) lights_area(s->tmd, checksum(s->tmd));
         if (!grass && !rain && !sunny && !flowers && !snow && !water && !wings && !weeds && !fog && !lights && !flies && !nature && !smokes && !bows) { glr_flush(); draw_field(&s->cam, 0, trees, 0); continue; }
-        sum = checksum(s->tmd);
+        sum = checksum(s->tmd) + tree_out();
         same = cur.tmd == s->tmd && cur.sum == sum;
         for (k = 0; same && k < cur.probes; k++) same = vram[cur.probe_at[k]] == cur.probe[k];
         if (!same) {
