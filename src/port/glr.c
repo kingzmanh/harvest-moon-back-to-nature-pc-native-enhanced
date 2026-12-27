@@ -428,9 +428,9 @@ void glr_fill(int x, int y, int w, int h, int r, int g, int b, int a) {
     gl.ClearBufferfv(GL_COLOR, 0, c);
     if (x < SHOWN_W && y < SHOWN_H) {
         target(1);
-        if (x == 0 && w >= SHOWN_W && glr_margin) {      /* the whole picture is wiped: the sides turn black */
+        if (x == 0 && w >= SHOWN_W && glr_margin) {      /* the whole picture is wiped: the sides turn black, but in a scene they are part of it (the blue under the sea) */
             float black[4] = { 0, 0, 0, 0 };
-            gl.Scissor(0, y * S, (SHOWN_W + 2 * glr_margin) * S, h * S); gl.ClearBufferfv(GL_COLOR, 0, black);
+            gl.Scissor(0, y * S, (SHOWN_W + 2 * glr_margin) * S, h * S); gl.ClearBufferfv(GL_COLOR, 0, wide_now ? c : black);
         }
         gl.Scissor((x + glr_margin) * S, y * S, (x + w > SHOWN_W ? SHOWN_W - x : w) * S, h * S);
         gl.ClearBufferfv(GL_COLOR, 0, c);

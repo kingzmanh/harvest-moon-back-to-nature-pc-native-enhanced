@@ -119,7 +119,8 @@ static const char *FS =
 "layout(binding=1) uniform sampler2D u_depth; layout(binding=2) uniform sampler2D u_walls; layout(binding=3) uniform sampler2D u_cards; layout(binding=4) uniform sampler2D u_color; out vec4 o;\n"
 "uniform mat3 u_r, u_back; uniform vec3 u_t, u_p, u_amb, u_sun; uniform float u_s, u_time; uniform int u_n, u_panes, u_feet, u_hascards, u_own, u_nheld; uniform vec4 u_held[8]; uniform float u_heldz[8];\n"
 "uniform vec4 u_row[48], u_at[12], u_tone[12], u_pc[12], u_ps[12], u_foot[24], u_hearth, u_grate; uniform vec2 u_org; uniform float u_fire, u_rainy, u_flash, u_fall[12];\n"       /* at: place, kind; tone: colour, size; pane: middle, which light is the sun; along the wall, half sizes */
-"float away(ivec2 px) { float d = texelFetch(u_depth, clamp(px, ivec2(0), textureSize(u_depth, 0) - 1), 0).r; return d > 0.0 ? 4.0 / d : 1e6; }\n"
+"uniform vec2 u_far; float away(ivec2 px) { ivec2 q = clamp(px, ivec2(u_org), ivec2(u_far) - 1), k = px - q; float d = texelFetch(u_depth, q, 0).r;\n"        /* past the edge of the picture lies the other frame: there the surface goes on as it came */
+"  if (k != ivec2(0) && d > 0.0) { float e = texelFetch(u_depth, q - sign(k), 0).r; if (e > 0.0) d = max(d + (d - e) * float(abs(k.x) + abs(k.y)), 1e-5); } return d > 0.0 ? 4.0 / d : 1e6; }\n"
 "vec3 seen(ivec2 px, float z) { vec2 s = (vec2(px) + 0.5) / u_s - u_p.xy; return vec3(s * z / u_p.z, z); }\n"
 /* how much of light i arrives at w: soft where what stands in between is far away */
 "float arrives(int i, sampler2D m, vec3 w, vec3 n, float turn) {\n"
@@ -386,7 +387,7 @@ void rooms_draw(u32 tmd, u32 sum, const view_t *v) {
           if (q->kind == FIRE || q->kind == STOVE) { memcpy(hearth, q->c, 12); hearth[1] += 30; if (q->kind == STOVE) hearth[1] = q->c[1]; hearth[3] = q->half[0]; grate[0] = q->side[0]; grate[1] = q->side[1]; grate[2] = q->half[1]; grate[3] = q->kind == STOVE; }
           if ((q->kind == PANE || q->kind == HOLE || q->kind == STAINED) && panes < PANES) { memcpy(pc[panes], q->c, 12); pc[panes][3] = q->kind == STAINED ? 1.0f : q->map == 172 ? 0.25f : 0;        /* 0.25: its glass is painted cream, not blue */ memcpy(ps[panes], q->side, 8); memcpy(&ps[panes][2], q->half, 8); panes++; } }
       gl.Uniform1i(U("u_panes"), panes); if (panes) { gl.Uniform4fv(U("u_pc"), panes, pc[0]); gl.Uniform4fv(U("u_ps"), panes, ps[0]); } gl.Uniform4fv(U("u_hearth"), 1, hearth); gl.Uniform4fv(U("u_grate"), 1, grate); }
-    gl.Uniform2f(U("u_org"), (float)x, (float)y); gl.Uniform1f(U("u_time"), (vblank_count % 60000) / 60.0f); gl.Uniform1f(U("u_fire"), burning); gl.Uniform1f(U("u_rainy"), (float)indoors_glass()); gl.Uniform1f(U("u_flash"), flash);
+    gl.Uniform2f(U("u_org"), (float)x, (float)y); gl.Uniform2f(U("u_far"), (float)(v->x2 * v->s), (float)(v->y2 * v->s)); gl.Uniform1f(U("u_time"), (vblank_count % 60000) / 60.0f); gl.Uniform1f(U("u_fire"), burning); gl.Uniform1f(U("u_rainy"), (float)indoors_glass()); gl.Uniform1f(U("u_flash"), flash);
     gl.ActiveTexture(GL_TEXTURE4); gl.BindTexture(GL_TEXTURE_2D, t_col); gl.ActiveTexture(GL_TEXTURE1); gl.BindTexture(GL_TEXTURE_2D, glr_depth()); gl.ActiveTexture(GL_TEXTURE2); gl.BindTexture(GL_TEXTURE_2D, atlas[0]); gl.ActiveTexture(GL_TEXTURE3); gl.BindTexture(GL_TEXTURE_2D, atlas[1]); gl.ActiveTexture(GL_TEXTURE0);
     gl.Disable(GL_DEPTH_TEST); gl.DepthMask(0); gl.Disable(GL_BLEND);
     gl.BindVertexArray(vao); gl.DrawArrays(GL_TRIANGLES, 0, 3); hearth_draw(v, x, y, w, h); gl.DepthMask(1); gl.DepthFunc(GL_ALWAYS); memcpy(sun_dir, sun_was, sizeof sun_was);

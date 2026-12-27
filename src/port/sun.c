@@ -76,7 +76,8 @@ static const char *GFS =
 "#version 450 core\n"
 "layout(binding=1) uniform sampler2D u_depth; uniform mat3 u_r; uniform vec3 u_t, u_p, u_org, u_sun; uniform vec4 u_person[24]; uniform float u_away[24]; uniform int u_people; uniform vec4 u_sand; uniform float u_fire, u_end, u_rock, u_glass; layout(binding=6) uniform sampler2D u_ground; out vec4 o;\n"
 SUN_GLSL
-"float away(ivec2 px) { float d = texelFetch(u_depth, clamp(px, ivec2(0), textureSize(u_depth, 0) - 1), 0).r; return d > 0.0 ? 4.0 / d : 1e6; }\n"
+"uniform vec2 u_far; float away(ivec2 px) { ivec2 q = clamp(px, ivec2(u_org.xy), ivec2(u_far) - 1), k = px - q; float d = texelFetch(u_depth, q, 0).r;\n"        /* past the edge of the picture lies the other frame: there the surface goes on as it came (4 / distance changes evenly) */
+"  if (k != ivec2(0) && d > 0.0) { float e = texelFetch(u_depth, q - sign(k), 0).r; if (e > 0.0) d = max(d + (d - e) * float(abs(k.x) + abs(k.y)), 1e-5); } return d > 0.0 ? 4.0 / d : 1e6; }\n"
 "vec3 seen(ivec2 px, float z) { vec2 s = (vec2(px) + 0.5) / u_org.z - u_p.xy; return vec3(s * z / u_p.z, z); }\n"
 "void main() {\n"
 "  ivec2 px = ivec2(gl_FragCoord.xy) + ivec2(u_org.xy); float z = away(px); if (z > 9e5) discard;\n"
@@ -388,7 +389,7 @@ void sun_shadows(const view_t *v) {
     gl.Viewport(0, 0, (v->x2 - v->x1) * v->s, (v->y2 - v->y1) * v->s);
     gl.UseProgram(prog); sun_uniforms(prog);
     gl.UniformMatrix3fv(gl.GetUniformLocation(prog, "u_r"), 1, 1, v->m); gl.Uniform3f(gl.GetUniformLocation(prog, "u_t"), v->t[0], v->t[1], v->t[2]);
-    gl.Uniform3f(gl.GetUniformLocation(prog, "u_p"), v->ox, v->oy, v->h); gl.Uniform3f(gl.GetUniformLocation(prog, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s);
+    gl.Uniform3f(gl.GetUniformLocation(prog, "u_p"), v->ox, v->oy, v->h); gl.Uniform3f(gl.GetUniformLocation(prog, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s); gl.Uniform2f(gl.GetUniformLocation(prog, "u_far"), (float)(v->x2 * v->s), (float)(v->y2 * v->s));
     gl.Uniform3f(gl.GetUniformLocation(prog, "u_sun"), sun_dir[0], sun_dir[1], sun_dir[2]); gl.Uniform1i(gl.GetUniformLocation(prog, "u_people"), glr_nshadow);
     sand_shape(prog); gl.Uniform1f(gl.GetUniformLocation(prog, "u_rock"), RD16(AREA_PLACE) == 15 ? 0.3f : 1.0f); gl.Uniform1f(gl.GetUniformLocation(prog, "u_glass"), glass_ready() ? 1.0f : 0);        /* the summit is made of few large faces: they would stand out as squares */
     gl.Uniform1f(gl.GetUniformLocation(prog, "u_end"), RD16(AREA_PLACE) == 15 ? 15400.0f : 9e5f); gl.Uniform1f(gl.GetUniformLocation(prog, "u_fire"), BONFIRE_MAP(RD32(AREA_MAP)) ? 1.0f : 0);

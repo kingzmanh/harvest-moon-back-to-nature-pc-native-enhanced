@@ -211,7 +211,8 @@ static const char *LAMP =
 "#version 450 core\n"
 "layout(binding=1) uniform sampler2D u_depth; layout(binding=2) uniform sampler2D u_front; uniform mat3 u_r; uniform vec3 u_t, u_p, u_org, u_strike; uniform float u_flash; out vec4 o;\n"
 SUN_GLSL
-"float away(ivec2 px) { float d = texelFetch(u_depth, clamp(px, ivec2(0), textureSize(u_depth, 0) - 1), 0).r; return d > 0.0 ? 4.0 / d : 1e6; }\n"
+"uniform vec2 u_far; float away(ivec2 px) { ivec2 q = clamp(px, ivec2(u_org.xy), ivec2(u_far) - 1), k = px - q; float d = texelFetch(u_depth, q, 0).r;\n"        /* past the edge of the picture lies the other frame: there the surface goes on as it came (4 / distance changes evenly) */
+"  if (k != ivec2(0) && d > 0.0) { float e = texelFetch(u_depth, q - sign(k), 0).r; if (e > 0.0) d = max(d + (d - e) * float(abs(k.x) + abs(k.y)), 1e-5); } return d > 0.0 ? 4.0 / d : 1e6; }\n"
 "vec3 seen(ivec2 px, float z) { vec2 s = (vec2(px) + 0.5) / u_org.z - u_p.xy; return vec3(s * z / u_p.z, z); }\n"
 "void main() {\n"
 "  ivec2 px = ivec2(gl_FragCoord.xy) + ivec2(u_org.xy); float z = away(px), front = texelFetch(u_front, ivec2(gl_FragCoord.xy), 0).r; bool leaf = front > 0.0 && 4.0 / front < z - 150.0; if (z > 9e5 && !leaf) discard;\n"
@@ -232,7 +233,7 @@ static void lamp_draw(const view_t *v) {
     if (!p) { p = glr_program(VS, LAMP, "storm lamp"); if (!p) { bad = 1; return; } }
     gl.UseProgram(p); if (sun_ready()) sun_uniforms(p); else gl.Uniform4f(gl.GetUniformLocation(p, "u_sunk"), 0, 1, 1, 1);
     gl.UniformMatrix3fv(gl.GetUniformLocation(p, "u_r"), 1, 1, v->m); gl.Uniform3f(gl.GetUniformLocation(p, "u_t"), v->t[0], v->t[1], v->t[2]);
-    gl.Uniform3f(gl.GetUniformLocation(p, "u_p"), v->ox, v->oy, v->h); gl.Uniform3f(gl.GetUniformLocation(p, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s);
+    gl.Uniform3f(gl.GetUniformLocation(p, "u_p"), v->ox, v->oy, v->h); gl.Uniform3f(gl.GetUniformLocation(p, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s); gl.Uniform2f(gl.GetUniformLocation(p, "u_far"), (float)(v->x2 * v->s), (float)(v->y2 * v->s));
     gl.Uniform3f(gl.GetUniformLocation(p, "u_strike"), struck[0], struck[1], struck[2]); gl.Uniform1f(gl.GetUniformLocation(p, "u_flash"), fminf(storm_flash * 1.3f, 1));
     gl.ActiveTexture(GL_TEXTURE1); gl.BindTexture(GL_TEXTURE_2D, glr_depth()); gl.ActiveTexture(GL_TEXTURE0);
     gl.Disable(GL_DEPTH_TEST); gl.DepthMask(0); gl.Enable(GL_BLEND); gl.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD); gl.BlendFuncSeparate(GL_DST_COLOR, GL_SRC_COLOR, GL_ZERO, GL_ONE);
