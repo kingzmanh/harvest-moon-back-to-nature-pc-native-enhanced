@@ -46,7 +46,11 @@ static u8 sec[2][16]; static int sec_on[2];      /* 0: the one in the invite cod
 static addr_t cand[24]; static int ncand; static addr_t mine_[12]; static int nmine;       /* his addresses; mine */
 static char code[400]; static int code_on;
 
-static u32 now_(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (u32)(c.QuadPart / f.QuadPart * 10000 + c.QuadPart % f.QuadPart * 10000 / f.QuadPart); }        /* tenths of a ms */
+static u32 now_(void) {     /* from the start of the game, not of the computer: after 60 hours the sign of a difference turns. HMBTN_CLOCK=<hours>: tests */
+    static LARGE_INTEGER f; static volatile LONG64 zero; LARGE_INTEGER c; LONG64 d; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
+    if (!zero) { const char *e = getenv("HMBTN_CLOCK"); InterlockedCompareExchange64(&zero, c.QuadPart - f.QuadPart - (e ? (LONG64)(atof(e) * 3600 * (double)f.QuadPart) : 0), 0); }
+    d = c.QuadPart - zero; return (u32)(d / f.QuadPart * 10000 + d % f.QuadPart * 10000 / f.QuadPart);
+}        /* tenths of a ms */
 #define MS(x) ((x) * 10)
 static s32 since(u32 t, u32 then) { return (s32)(t - then); }
 
@@ -94,7 +98,8 @@ static int keys_make(keys_t *k, const u8 *key, const u8 *gn, const u8 *hn) {
     keys_off(k); k->tx = role == 1 ? a : c; k->rx = role == 1 ? c : a; memcpy(k->gn, gn, 16); memcpy(k->hn, hn, 16); k->on = 1; SecureZeroMemory(o, sizeof o); return 1;
 }
 static void fresh(void) {           /* a new session: nothing said yet */
-    tx_una = tx_next = tx_end = rx_next = owed = owed_n = rack = cut_at = his_ts = his_at = 0; cwnd = 16; ssth = 200; srtt = 0; rttvar = 0; pend.n = pend.at = got.n = got.at = 0; sent_all = got_all = 0;
+    tx_una = tx_next = tx_end = rx_next = owed = owed_n = his_ts = his_at = 0; rack = cut_at = now_();        /* never 0: that may lie ahead of now */
+    cwnd = 16; ssth = 200; srtt = 0; rttvar = 0; pend.n = pend.at = got.n = got.at = 0; sent_all = got_all = 0;
     memset(txs, 0, WIN * sizeof *txs); memset(rxs, 0, WIN * sizeof *rxs); fast_new = nfast = nlook = 0; fast_no = fast_most = 0; win_n = win_got = 0; loss_ = 0; bye = 0; refused = 0;
     if (!++session) session = 1; last_rx = last_tx = now_(); state = NET_ON;
 }
