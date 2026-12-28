@@ -41,6 +41,7 @@ static float heat(void) {       /* how much it steams now */
 }
 static int in_hands(void) { return food >= 0 && RD16(HELD) == code && RD16(HELD + 2) == good; }
 void dish_see(const glr_vtx_t *v, const glr_prim_t *p) {
+    if (p->tpy >= 512) return;       /* not mine */
     float f[2]; int second; if (food < 0 || !port_dish || !gpu_gl || !in_hands() || seen.when == vblank_count || hand_code(v, p, &second, f) != code || second) return;
     seen.x = f[0]; seen.y = f[1]; seen.away = glr_list_index * 16.0f + 8.0f; seen.when = vblank_count;
 }

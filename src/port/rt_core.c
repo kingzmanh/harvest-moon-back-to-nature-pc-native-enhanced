@@ -110,7 +110,12 @@ void call_indirect(u32 addr) {
     const rec_entry *e;
     if (addr == 0xA0 || addr == 0xB0 || addr == 0xC0) { bios_call(addr, T1); return; }
     e = find_entry(addr);
-    if (!e) rt_fatal("call to unknown address %08x", addr);
+    if (!e) {
+        extern int link_is_far(void); static int told;      /* the game that he plays over the internet told nonsense: that step is left out */
+        if (!link_is_far()) rt_fatal("call to unknown address %08x", addr);
+        if (told++ < 20) rt_log("a step that is none, %08x: left out\n", addr);
+        V0 = 0; return;
+    }
     e->fn();
 }
 

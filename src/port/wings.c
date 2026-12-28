@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "wings.h"
+#include "mirror.h"
 #include "gulls.h"
 #include "critters.h"
 #include "weeds.h"
@@ -165,23 +166,29 @@ static int in_view(const float *p, float pad) {
     x = v->ox + (v->m[0] * p[0] + v->m[1] * p[1] + v->m[2] * p[2] + v->t[0]) * v->h / z; y = v->oy + (v->m[3] * p[0] + v->m[4] * p[1] + v->m[5] * p[2] + v->t[1]) * v->h / z;
     return x > v->x1 - pad && x < v->x2 + pad && y > v->y1 - pad && y < v->y2 + pad;
 }
-static float hero[3], hero_speed; static int minutes, season, bad, young;     /* young: seconds * 60 since the farm came up */
+static float hero[3], hero_speed; static int minutes, season, bad, young; static u32 last_f, last_b; MIRROR_MEN
+static int hidden_view(const float *p, float pad);     /* young: seconds * 60 since the farm came up */
 
+static int hidden_view(const float *p, float pad) { return in_view(p, pad) || he_sees(p[0], p[2]); }        /* one of the two would see it */
 /* ------------------------------------------------------------ butterflies */
 #define THIN 2.5e6f
 #define FLIES 320                   /* on the largest maps; each keeps to the flowers round its home and minds nobody */
 typedef struct { int alive, sits, goal, kind; float p[3], v[3], wish[3], face, wait, beat, wing, was, size, own, jolt, chase, tilt, home[2]; } fly_t;
-static fly_t fly[FLIES]; static int nflies;
+static fly_t fly[FLIES]; static int nflies; static u32 led;
+int link_him(float *p, int *facing); static float him[3]; static int him_here;
+int wings_tell(void *to, int most) { int n = nflies * (int)sizeof *fly; if (!port_butterflies || n > most) return 0; memcpy(to, fly, (size_t)n); return n; }
+static void flies_ok(void) { static const span_t s[] = { { 0, 1 }, { 0, 1 }, { -1, 1 << 30 }, { 0, 6 } }; int i, n = flowers_count(); if (!mirror_new) return; nflies = guard_int(nflies, 0, FLIES); guard_list(fly, sizeof *fly, FLIES, s, 4); for (i = 0; i < FLIES; i++) if (fly[i].goal >= n) { fly[i].goal = -1; fly[i].sits = 0; } }
+void wings_hear(const void *from, int n) { if (n % (int)sizeof *fly || n > (int)sizeof fly) return; nflies = n / (int)sizeof *fly; memcpy(fly, from, (size_t)n); mirror_new = 1; flies_ok(); led = vblank_count | 1; }
 static const u8 fly_kinds[3][6] = { { 0, 1, 2, 0, 3, 1 }, { 3, 4, 2, 6, 0, 3 }, { 5, 3, 6, 0, 5, 1 } };       /* white, brimstone, blue, orange, swallowtail, admiral, peacock */
 
 static int flower_near(const float *p, float from, float to, int hidden) {
     int i, n = flowers_count(), best = -1; float d, bd = 1e9f, q[3];
-    for (i = 0; n && i < 120; i++) { int k = (int)(rnd() * n), j; flowers_head(k, q); d = hypotf(q[0] - p[0], q[2] - p[2]); if (d < from || d > to || (hidden && in_view(q, 8)) || hypotf(q[0] - hero[0], q[2] - hero[2]) < 260) continue; for (j = 0; j < FLIES && fly[j].goal != k; j++) {} if (j < FLIES) continue; d *= among(0.6f, 1.4f); if (d < bd) { bd = d; best = k; } }
+    for (i = 0; n && i < 120; i++) { int k = (int)(rnd() * n), j; flowers_head(k, q); d = hypotf(q[0] - p[0], q[2] - p[2]); if (d < from || d > to || (hidden && hidden_view(q, 8)) || hypotf(q[0] - hero[0], q[2] - hero[2]) < 260) continue; for (j = 0; j < FLIES && fly[j].goal != k; j++) {} if (j < FLIES) continue; d *= among(0.6f, 1.4f); if (d < bd) { bd = d; best = k; } }
     return best;
 }
 static int flower_any(int hidden) {        /* one somewhere on the land */
     int i, j, n = flowers_count(); float q[3];
-    for (i = 0; n && i < 30; i++) { int k = (int)(rnd() * n); flowers_head(k, q); if ((hidden && in_view(q, 8)) || hypotf(q[0] - hero[0], q[2] - hero[2]) < 260) continue; for (j = 0; j < FLIES && fly[j].goal != k; j++) {} if (j == FLIES) return k; }
+    for (i = 0; n && i < 30; i++) { int k = (int)(rnd() * n); flowers_head(k, q); if ((hidden && hidden_view(q, 8)) || hypotf(q[0] - hero[0], q[2] - hero[2]) < 260) continue; for (j = 0; j < FLIES && fly[j].goal != k; j++) {} if (j == FLIES) return k; }
     return -1;
 }
 static void fly_off(fly_t *f) {
@@ -211,7 +218,7 @@ static void flies_live(void) {
             if (!f->sits) fly_off(f);
             continue;
         }
-        away = hypotf(f->p[0] - hero[0], f->p[2] - hero[2]);
+        { const float *man = him_here && hypotf(f->p[0] - him[0], f->p[2] - him[2]) < hypotf(f->p[0] - hero[0], f->p[2] - hero[2]) ? him : hero; away = hypotf(f->p[0] - man[0], f->p[2] - man[2]);
         if (away > 5200 && day) continue;       /* too far off for anyone to tell */
         f->was = f->wing;
         if (f->sits) {
@@ -219,20 +226,20 @@ static void flies_live(void) {
             f->beat += DT * (0.9f + f->own); f->tilt += (0.12f - f->tilt) * 0.1f;
             g = 0.5f + 0.5f * sinf(f->beat * 1.7f) * (0.6f + 0.4f * sinf(f->beat * 0.43f)); g = day ? 0.22f + 1.15f * smooth(0.2f, 0.8f, g) : 1.42f; f->wing += (g - f->wing) * 0.12f;
             if (day && ((f->wait -= DT) < 0 || away < 150 + 70 * f->own)) { fly_off(f); f->v[1] = -150; f->beat = 0; }
-            if (!day && !in_view(f->p, 10)) f->alive = 0;
+            if (!day && !hidden_view(f->p, 10)) f->alive = 0;
             if (!day && bad && (f->wait -= DT) < -4) f->alive = 0;
             continue;
         }
         /* a zigzag that somehow gets there: each beat throws it up and to a side */
         for (k = 0; k < 3; k++) d[k] = f->wish[k] - f->p[k];
         l = sqrtf(d[0] * d[0] + d[2] * d[2]) + 1; g = top_at(f->p[0], f->p[2]);
-        if (f->goal >= 0) { flowers_head(f->goal < flowers_count() ? f->goal : 0, q); memcpy(f->wish, q, sizeof q); d[1] = q[1] - (l > 140 ? among(90, 170) : l * 0.45f) - f->p[1]; }
+        if (f->goal >= 0) { if (f->goal < flowers_count()) flowers_head(f->goal, q); else memcpy(q, f->wish, sizeof q);        memcpy(f->wish, q, sizeof q); d[1] = q[1] - (l > 140 ? among(90, 170) : l * 0.45f) - f->p[1]; }
         if (f->chase > 0) { fly_t *o = &fly[(i ^ 1) < nflies ? i ^ 1 : i]; f->chase -= DT; if (o->alive && !o->sits) { d[0] = o->p[0] - f->p[0] + 60 * cosf(f->beat); d[2] = o->p[2] - f->p[2] + 60 * sinf(f->beat); d[1] = o->p[1] - f->p[1]; l = hypotf(d[0], d[2]) + 1; } }
         else if (rnd() < 0.001f) { fly_t *o = &fly[(i ^ 1) < nflies ? i ^ 1 : i]; if (o->alive && !o->sits && hypotf(o->p[0] - f->p[0], o->p[2] - f->p[2]) < 420) f->chase = among(1.5f, 3.5f); }
         if ((f->jolt -= DT) < 0) { float a = among(0, 2 * PI), p = l < 120 && f->goal >= 0 ? 60 : 210; f->jolt = among(0.12f, 0.38f); f->v[0] += cosf(a) * p; f->v[2] += sinf(a) * p; f->v[1] += among(-150, 120) * p / 210; }
         { float want = l < 110 && f->goal >= 0 ? 60 + l : 270; f->v[0] += (d[0] / l * want - f->v[0]) * 2.4f * DT; f->v[2] += (d[2] / l * want - f->v[2]) * 2.4f * DT; f->v[1] += (clampf(d[1] * 2.2f, -230, 200) - f->v[1]) * 3.0f * DT; }
         f->v[0] += wind_dir[0] * wind_strength * 45 * DT; f->v[2] += wind_dir[1] * wind_strength * 45 * DT;
-        if (away < 200) { f->v[0] += (f->p[0] - hero[0]) / away * 900 * DT; f->v[2] += (f->p[2] - hero[2]) / away * 900 * DT; }
+        if (away < 200) { f->v[0] += (f->p[0] - man[0]) / away * 900 * DT; f->v[2] += (f->p[2] - man[2]) / away * 900 * DT; }
         for (k = 0; k < 3; k++) f->p[k] += f->v[k] * DT;
         if (f->p[1] > g - 25 && f->goal < 0) { f->p[1] = g - 25; f->v[1] = -90; }
         if (f->p[1] < g - 420) f->v[1] += 500 * DT;
@@ -242,6 +249,7 @@ static void flies_live(void) {
         f->tilt += (clampf(-f->v[1] / 420, -0.35f, 0.65f) + 0.22f - f->tilt) * 0.12f;
         if (f->goal >= 0 && l < 15 && fabsf(f->wish[1] - f->p[1]) < 22) { f->sits = 1; f->wait = among(3, 10); f->beat = among(0, 3); }
         else if ((f->wait -= DT) < 0 && (f->goal < 0 || f->wait < -9)) { if (day) fly_off(f); else if (f->goal < 0) { f->goal = flower_near(f->p, 0, 900, 0); if (f->goal < 0) f->alive = in_view(f->p, 10); f->wait = 8; } }
+        }
     }
 }
 
@@ -376,8 +384,8 @@ static void birds_live(void) {
     }
     for (f = 0; f < nflock; f++) {
         int scared = 0, busy = 0, where = flock[f].where; float r;
-        for (i = flock[f].first; i < flock[f].first + flock[f].n; i++) { const bird_t *b = &bird[i]; float d = hypotf(b->p[0] - hero[0], b->p[2] - hero[2]); if (b->state == FLIES_ || b->t < 0) busy = 1; if (b->state == GROUND && !(b->T > 0 && b->t < b->T) && d < 430 + hero_speed * 0.5f) scared = 1; }
-        if (scared && where == GROUND) { r = rnd(); flock_goes(f, r < 0.55f ? BRANCH : r < 0.85f ? GROUND : GONE, 0.30f); continue; }
+        for (i = flock[f].first; i < flock[f].first + flock[f].n; i++) { const bird_t *b = &bird[i]; float d; near_to(b->p[0], b->p[2]); d = hypotf(b->p[0] - hero[0], b->p[2] - hero[2]); if (b->state == FLIES_ || b->t < 0) busy = 1; if (b->state == GROUND && !(b->T > 0 && b->t < b->T) && d < 430 + hero_speed * 0.5f) scared = 1; }
+        near_to(flock[f].x, flock[f].z); if (scared && where == GROUND) { r = rnd(); flock_goes(f, r < 0.55f ? BRANCH : r < 0.85f ? GROUND : GONE, 0.30f); continue; }
         if (busy || (flock[f].wait -= DT) > 0) continue;
         if (home) { if (where == GROUND) flock_goes(f, BRANCH, 0.8f); flock[f].wait = among(4, 9); continue; }
         r = rnd();
@@ -410,7 +418,7 @@ static void birds_live(void) {
     sits:
         b->fold += (1 - b->fold) * 0.25f; b->roll *= 0.8f; b->spread *= 0.9f; b->wing = 0.2f; b->act -= DT; b->look += (b->look_to - b->look) * 0.30f; b->nod += (b->nod_to - b->nod) * 0.34f;
         if (b->state == BRANCH) {
-            tree_perch(b->perch, b->p); b->pitch += (0.62f - b->pitch) * 0.12f;
+            if (b->perch < nperch) tree_perch(b->perch, b->p); b->pitch += (0.62f - b->pitch) * 0.12f;
             if (b->t < 0) continue;
             if (b->act < 0) { b->act = among(0.5f, 2.6f); b->look_to = among(-1.2f, 1.2f); b->nod_to = among(-0.15f, 0.2f); if (rnd() < 0.2f) b->face += among(-1.4f, 1.4f); }
             if (!night && (b->wait -= DT) < 0) { b->wait = among(5, 15); to_branch(b, b->p, 0.01f, 420); }
@@ -581,16 +589,20 @@ int wings_bird(int i, float p[3], int *kind) { if (i >= BIRDS) return -1; if (!p
 int wings_ready(void) { return gpu_gl && (port_butterflies || port_birds) && outdoors() && land.w && init(); }
 
 void wings_step(const view_t *v) {
-    static u32 last; static int day; u32 d = vblank_count - last; float p[3]; int k, w = RD16(WEATHER), now = RD16(SEASON - 2) * 64 + RD16(SEASON) * 8 + RD16(SEASON + 2) * 4096 + (int)RD16(0x800A046Cu) * 1048576; static int test = -2;
-    eye = *v; have_eye = 1; last = vblank_count;
+    static int day; u32 d, df, db; float p[3]; int k, w = RD16(WEATHER), now = RD16(SEASON - 2) * 64 + RD16(SEASON) * 8 + RD16(SEASON + 2) * 4096 + (int)RD16(0x800A046Cu) * 1048576; static int test = -2;
+    if (RD16(0x8009F78Eu) != 1 && port_butterflies && !led) { MIRROR(MR_FLIES, last_f, PIECE(fly), PIECE(nflies), PIECE(last_f)); flies_ok(); }        /* on the farm they go with the cat */
+    if (port_birds) MIRROR(MR_BIRDS, last_b, PIECE(bird), PIECE(flock), PIECE(nflock), PIECE(seed), PIECE(last_b));
+    if (port_birds && mirror_new) { static const span_t b[] = { { 0, 99 }, { 0, 99 }, { 0, FLOCKS - 1 }, { 0, 3 }, { -1, 99999 }, { -99, 9999 }, { -99, 9999 } }; int i; guard_list(bird, sizeof *bird, BIRDS, b, 7); for (i = 0; i < FLOCKS; i++) { flock[i].first = guard_int(flock[i].first, 0, BIRDS - 3); flock[i].n = guard_int(flock[i].n, 0, 3); guard_floats(&flock[i].wait, 20, 1e7f); } nflock = guard_int(nflock, 0, FLOCKS); }
+    df = vblank_count - last_f; db = vblank_count - last_b; d = df > db ? df : db; eye = *v; have_eye = 1; last_f = last_b = vblank_count;
     if (test == -2) test = getenv("HMBTN_SEASON") ? atoi(getenv("HMBTN_SEASON")) & 3 : -1;
     for (k = 0; k < 3; k++) p[k] = (float)(s32)RD32(HERO + k * 4);
     season = test >= 0 ? test : RD16(SEASON) & 3; bad = w == 1 || w == 3 || w == 4; minutes = (int)RD16(HOUR) * 60 + RD16(MINUTE);
-    if ((d > 120 && hypotf(p[0] - hero[0], p[2] - hero[2]) > 600) || now != day || hypotf(p[0] - hero[0], p[2] - hero[2]) > 1500) { land_dump(); young = 0; day = now; memset(fly, 0, sizeof fly); for (k = 0; k < FLIES; k++) fly[k].goal = -1; for (k = 0; k < BIRDS; k++) bird[k].perch = -1; memcpy(hero, p, 12); hero_speed = 0; d = 1; }      /* a while in the menu changes nothing */
+    if ((d > 120 && hypotf(p[0] - hero[0], p[2] - hero[2]) > 600) || now != day || hypotf(p[0] - hero[0], p[2] - hero[2]) > 1500) { land_dump(); young = 0; day = now; memset(fly, 0, sizeof fly); for (k = 0; k < FLIES; k++) fly[k].goal = -1; for (k = 0; k < BIRDS; k++) bird[k].perch = -1; memcpy(hero, p, 12); hero_speed = 0; d = df = db = 1; }      /* a while in the menu changes nothing */
     { static int many; int now_ = port_amount[AM_BUTTERFLIES] + port_amount[AM_BIRDS] * 1000; if (many && many != now_ && young > 1) { young = 0; for (k = 0; k < FLIES; k++) fly[k].alive = 0; } many = now_; }        /* the slider: they come anew */
-    if (d > 120) d = 1;
+    if (d > 120) d = 1; if (df > 120) df = 1; if (db > 120) db = 1;
     hero_speed += (hypotf(p[0] - hero[0], p[2] - hero[2]) / (d ? d : 1) * 60 - hero_speed) * 0.2f; memcpy(hero, p, 12);
-    for (; d; d--) { young++; if (port_butterflies) flies_live(); if (port_birds) birds_live(); }
+    { int f; him_here = link_him(him, &f); } if (led && vblank_count - led > 20) led = 0;
+    men_in(); for (; d; d--) { young++; if (port_butterflies && !led && df) { df--; flies_live(); } if (port_birds && db) { db--; birds_live(); } } men_out(); TRACE('f', fly, FLIES, alive); TRACE('b', bird, BIRDS, state);
 }
 
 static void camera(GLuint p, const view_t *v, const float *s) {

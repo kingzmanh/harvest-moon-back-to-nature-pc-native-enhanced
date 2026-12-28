@@ -57,9 +57,23 @@ int item_lie(const view_t *v, const item_t *it, const float *pin, const float *f
 /* The game keeps two rows of nine pictures of things in the video memory: which thing, where, how large. */
 #define CELL_ID 0x800A0494u
 #define CELL    0x800A04B8u         /* 30 bytes each: x / 4 and y in the page, the same of the broken one, width, height, the same of the broken one, four offsets, the place of the colours */
+static struct { int id, w, h; float x, y; } known_[8]; static int nknown;      /* pictures of stone and wood that have a foot of their own */
+void hand_known(int id, int w, int h, float x, float y) { int i; if (!id) return; for (i = 0; i < nknown; i++) if (known_[i].id == id && known_[i].w == w && known_[i].h == h) return; if (nknown < 8) { known_[nknown].id = id; known_[nknown].w = w; known_[nknown].h = h; known_[nknown].x = x; known_[nknown++].y = y; } }
+int hand_foot(int id, s16 *foot) {           /* from the hands to where the picture of this thing ends below: across in half dots, down in dots */
+    extern u16 texel_at(int tpage, int clut, int u, int v, u32 *at); u32 k, c; int i, j, x0, x1 = 0, y1 = 0;
+    for (k = 0; k < 18; k++) if (RD16(CELL_ID + k * 2) == (u16)id) {
+        int w, h, page, clut; c = CELL + k * 30; w = RD16(c + 8); h = RD16(c + 10); page = RD16(c + 24) >= 1008 ? 15 : 13; clut = RD16(c + 24) / 16 | RD16(c + 26) << 6; if (w > 64 || h > 64) return 0;
+        for (i = 0; i < nknown; i++) if (known_[i].id == id && known_[i].w == w && known_[i].h == h) { foot[0] = (s16)((s16)RD16(c + 16) * 2 + (int)floorf(known_[i].x * 2 + 0.5f)); foot[1] = (s16)((s16)RD16(c + 18) + (int)floorf(known_[i].y + 0.5f) + 0); return 1; }
+        for (x0 = w, j = 0; j < h; j++) for (i = 0; i < w; i++) if (texel_at(page, clut, RD16(c) * 4 + i, RD16(c + 2) + j, 0)) { if (i < x0) x0 = i; if (i >= x1) x1 = i + 1; y1 = j + 1; }
+        if (x1 <= x0) return 0;
+        foot[0] = (s16)((s16)RD16(c + 16) * 2 + x0 + x1); foot[1] = (s16)((s16)RD16(c + 18) + y1); return 1;
+    }
+    return 0;
+}
 int hand_code(const glr_vtx_t *v, const glr_prim_t *p, int *broken, float *foot) {
     extern u16 texel_at(int tpage, int clut, int u, int v, u32 *at);
     int k, q, i, j, u0, v0, w, h, page, clut;
+    { extern int coop_hand(const glr_vtx_t *, const glr_prim_t *, float *); if (p->tpy >= 512) { *broken = 0; return coop_hand(v, p, foot); } }      /* in the other player's hands */
     if (!p->textured || p->semi || p->depth || v[0].z > 0 || p->cluty < 251 || p->cluty > 255 || p->clutx < 832) return 0;
 #define LOW(q) fminf(fminf(v[0].q, v[1].q), v[2].q)
 #define HIGH(q) fmaxf(fmaxf(v[0].q, v[1].q), v[2].q)

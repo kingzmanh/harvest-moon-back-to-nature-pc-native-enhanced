@@ -8,7 +8,7 @@
 #include "port.h"
 #include "glr.h"
 
-u16 vram[1024 * 512];
+u16 vram[1024 * 1024];         /* the console's 512 lines, and as many of our own below them (coop.c): only a picture with bit 11 in its page and bit 15 in its palette looks there */
 gpu_state_t gpu;
 
 #define VR(x, y) vram[(((y) & 511) << 10) | ((x) & 1023)]
@@ -615,7 +615,7 @@ static void set_tpage(prim_t *p, u32 tp) {
 
 static void set_clut(prim_t *p, u32 c) {
     p->clutx = (c & 63) * 16;
-    p->cluty = (c >> 6) & 511;
+    p->cluty = (c >> 6) & 1023;
 }
 
 static void vtx_xy(vtx_t *v, u32 w) {
@@ -675,7 +675,7 @@ static void exec(const u32 *f) {
                 u32 t = f[k++];
                 v[i].u = t & 255; v[i].v = (t >> 8) & 255;
                 if (i == 0) set_clut(&p, t >> 16);
-                if (i == 1) { set_tpage(&p, t >> 16); gpu.tpage = (gpu.tpage & ~0x9FF) | ((t >> 16) & 0x9FF); }
+                if (i == 1) { set_tpage(&p, t >> 16); if ((t >> 16 & 0x800) && !p.gouraud && f[2] >> 31) p.tpy += 512; gpu.tpage = (gpu.tpage & ~0x9FF) | ((t >> 16) & 0x9FF); }
             }
         }
         if (!p.gouraud) for (i = 1; i < verts; i++) { v[i].r = v[0].r; v[i].g = v[0].g; v[i].b = v[0].b; }

@@ -22,6 +22,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "critters.h"
+#include "mirror.h"
 #include "lilies.h"
 #include "gulls.h"
 #include "wings.h"
@@ -56,17 +57,17 @@ typedef struct {
     float look, look_to, nod, nod_to, stand, stand_to, run, curl, sink, lean, tilt, beat, way, home[2], from[3], to[3], up, round_, puff, ear, alarm;
 } beast_t;
 #define MOST 36
-static beast_t beast[MOST + 1]; static puss_t puss; static int minutes, season, weather, eye_on; static float hero[3], hero_speed, clock_; static u32 since; static view_t eye;
+static beast_t beast[MOST + 1]; static puss_t puss; static int minutes, season, weather, eye_on; static float hero[3], hero_speed, clock_; static u32 since; static view_t eye; MIRROR_MEN
 static struct { float x, z, much; u32 at; } ring[6]; static int nring;
 
 static int seen(const float *p, float pad) {
-    const view_t *v = &eye; float z, x, y; if (!eye_on) return 0;
+    const view_t *v = &eye; float z, x, y; if (!eye_on) return 0; if (he_sees(p[0], p[2])) return 1;
     z = v->m[6] * p[0] + v->m[7] * p[1] + v->m[8] * p[2] + v->t[2]; if (z < v->h * .5f) return 0;
     x = v->ox + (v->m[0] * p[0] + v->m[1] * p[1] + v->m[2] * p[2] + v->t[0]) * v->h / z; y = v->oy + (v->m[3] * p[0] + v->m[4] * p[1] + v->m[5] * p[2] + v->t[1]) * v->h / z;
     return x > v->x1 - pad && x < v->x2 + pad && y > v->y1 - pad && y < v->y2 + pad;
 }
 static int calm; static float big = 1;      /* tests: they do not mind him; how much larger they are */
-static float hero_far(const float *p) { if (calm) return 5000; return hypotf(p[0] - hero[0], p[2] - hero[2]); }
+static float hero_far(const float *p) { float d = hypotf(p[0] - hero[0], p[2] - hero[2]); if (calm) return 5000; return both__ && he_here__ ? fminf(d, fminf(hypotf(p[0] - he__.p[0], p[2] - he__.p[2]), hypotf(p[0] - me__.p[0], p[2] - me__.p[2]))) : d; }
 static float from_hero(const float *p) { return atan2f(p[2] - hero[2], p[0] - hero[0]); }
 static void rise(float x, float z, float much) { ring[nring].x = x; ring[nring].z = z; ring[nring].much = much; ring[nring].at = vblank_count; nring = (nring + 1) % 6; }
 void critters_rises(float r[4][4]) {
@@ -342,7 +343,7 @@ static void duck(beast_t *b) {
 static void live(void) {
     int i; clock_ += DT; if (fmodf(clock_, 1.7f) < DT) people(1);
     for (i = 0; i < MOST; i++) {
-        beast_t *b = &beast[i]; if (!b->state) continue;
+        beast_t *b = &beast[i]; if (!b->state) continue; near_to(b->p[0], b->p[2]);
         ease(&b->look, b->look_to, .10f); ease(&b->nod, b->nod_to, .16f); ease(&b->stand, b->stand_to, .10f);
         switch (b->kind) { case RABBIT: rabbit(b); break; case SQUIRREL: squirrel(b); break; case FROG: frog(b); break; case DRAGONFLY: dragonfly(b); break; case HEDGEHOG: hedgehog(b); break; case CRAB: crab(b); break; case DUCK: duck(b); break; }
         if ((b->kind == RABBIT || b->kind == HEDGEHOG || b->kind == CRAB) && b->state && !seen(b->p, 80)) { if (++b->out_of_sight > 1200 && rnd() < .001f) b->state = FREE_; } else b->out_of_sight = 0;       /* some go home, others come */
@@ -512,7 +513,9 @@ static int shaped(int s) {        /* its body is on the card? */
 }
 static int init(void) { static int done; if (!done) { prog = glr_program(VS, FS, "small animals"); done = prog ? 1 : -1; if (prog) { extern int timers_turbo; SDL_Thread *t = SDL_CreateThread(make_all, "animals", 0); if (timers_turbo) SDL_WaitThread(t, 0); else SDL_DetachThread(t); } } return done > 0; }
 int critters_ready(void) { int p = RD16(AREA_PLACE); return gpu_gl && port_critters && outdoors() && (p == 1 || p == 12 || p == 13 || p == 14 || p == 44 || p == 52) && init(); }
-void critters_step(const view_t *v) {
+static void step(const view_t *v);
+void critters_step(const view_t *v) { MIRROR(MR_CRITTERS, since, PIECE(beast), PIECE(ring), PIECE(nring), PIECE(seed), PIECE(clock_), PIECE(since)); if (mirror_new) { static const span_t s[] = { { 0, SPECIES - 1 }, { 0, 8 }, { -1, 9999 }, { -9999, 9999 }, { -99999, 99999 }, { -99999, 99999 } }; guard_list(beast, sizeof *beast, MOST + 1, s, 6); nring = guard_int(nring, 0, 6); for (int i = 0; i < 6; i++) guard_floats(&ring[i], 12, 1e6f); guard_floats(&clock_, 4, 1e9f); } step(v); TRACE('a', beast, MOST, state); }
+static void step(const view_t *v) {
     static int was = -1, test = -2, land; u32 d = vblank_count - since; float p[3]; int k, now = RD16(AREA_MAP) * 64 + RD16(SEASON + 2); eye = *v; eye_on = 1; since = vblank_count;
     if (test == -2) test = getenv("HMBTN_SEASON") ? atoi(getenv("HMBTN_SEASON")) & 3 : -1;
     calm = getenv("HMBTN_CRITTERCALM") != 0; if (getenv("HMBTN_CRITTERBIG")) big = (float)atof(getenv("HMBTN_CRITTERBIG")); for (k = 0; k < 3; k++) p[k] = (float)(s32)RD32(HERO + k * 4); minutes = RD16(HOUR) * 60 + RD16(MINUTE); weather = RD16(WEATHER); season = test >= 0 ? test : RD16(SEASON) & 3;
@@ -522,7 +525,7 @@ void critters_step(const view_t *v) {
         if (getenv("HMBTN_CRITTERLOG")) for (k = 0; k < MOST; k++) if (beast[k].state) rt_log("animals: %d kind %d at %.0f %.0f %.0f, he %.0f away\n", k, beast[k].kind, beast[k].p[0], beast[k].p[1], beast[k].p[2], hero_far(beast[k].p));
     }
     if (d > 120) d = 1;
-    hero_speed += (hypotf(p[0] - hero[0], p[2] - hero[2]) / (d ? d : 1) * 60 - hero_speed) * .2f; memcpy(hero, p, 12); for (; d; d--) live();
+    hero_speed += (hypotf(p[0] - hero[0], p[2] - hero[2]) / (d ? d : 1) * 60 - hero_speed) * .2f; memcpy(hero, p, 12); men_in(); for (; d; d--) live(); men_out();
     if (getenv("HMBTN_CRITTERLOG") && vblank_count % 60 < 2) for (k = 0; k < MOST; k++) if (beast[k].state) rt_log("animal %d: kind %d does %d at %.0f %.0f %.0f, he %.0f away%s\n", k, beast[k].kind, beast[k].state, beast[k].p[0], beast[k].p[1], beast[k].p[2], hero_far(beast[k].p), seen(beast[k].p, 10) ? ", in sight" : "");
 }
 static float flip_[2];        /* the ducks upside down: at which height the water is, 1 */

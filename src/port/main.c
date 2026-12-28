@@ -7,6 +7,7 @@
 #include "port.h"
 #include "dish.h"
 #include "amount.h"
+#include "second.h"
 
 #define EXE_NAME "SLUS_011.15"
 extern int port_fullscreen;
@@ -50,7 +51,7 @@ static int try_disc(const char *path) {
         rt_log("%s: not Harvest Moon: Back to Nature (USA)\n", path);
         return 0;
     }
-    rt_log("disc: %s\n", path);
+    rt_log("disc: %s\n", path); second_disc(path);
     return 1;
 }
 
@@ -173,6 +174,9 @@ int main(int argc, char **argv) {
     { extern int port_cat, port_catcoat, port_catshape, port_catplays; port_catplays = setting("HMBTN_CATPLAYS", "cat_plays", 1) != 0; port_cat = setting("HMBTN_CAT", "cat", 1) != 0; { extern int port_catdog; port_catdog = setting("HMBTN_CATDOG", "cat_and_dog", 1) != 0; } { extern int port_cathouse, port_catbasket, port_catinner; port_cathouse = setting("HMBTN_CATHOUSE", "cat_house", 1) != 0; port_catbasket = setting("HMBTN_CATBASKET", "cat_basket", 1) != 0; port_catinner = setting("HMBTN_CATINNER", "cat_inner_bowl", 1) != 0; } port_catcoat = setting("HMBTN_CATCOLOUR", "cat_colour", 0) & 3; port_catshape = setting("HMBTN_CATSHAPE", "cat_shape", 0) == 1; }
     port_shake = setting("HMBTN_SHAKE", "storm_shake", 0); amounts_load();
     port_fullscreen = setting("HMBTN_FULLSCREEN", "fullscreen", 0);
+    port_coop = setting("HMBTN_COOP", "coop", 0) != 0; port_coopview = setting("HMBTN_COOPVIEW", "coop_screen", 0); if (port_coopview < 0 || port_coopview > 2) port_coopview = 0; port_cooppads = setting("HMBTN_COOPPADS", "coop_controllers", 0) != 0; port_coopsound = setting("HMBTN_COOPSOUND", "coop_sound", 1) != 0;
+    { extern int port_onlinerouter, port_onlinenear, port_onlineping, port_onlinesmooth, port_onlinereport; port_onlinereport = setting("HMBTN_ONLINEREPORT", "online_report", 1) != 0; port_onlinerouter = setting("HMBTN_ONLINEROUTER", "online_router", 1) != 0; port_onlinenear = setting("HMBTN_ONLINENEAR", "online_nearby", 1) != 0; port_onlineping = setting("HMBTN_ONLINEPING", "online_ping", 0) != 0; port_onlinesmooth = setting("HMBTN_ONLINESMOOTH", "online_smooth", 1) != 0; }
+    { extern int port_coopnews, port_coopfind, port_coopbump, port_coopgive; port_coopnews = setting("HMBTN_COOPNEWS", "coop_news", 1) != 0; port_coopfind = setting("HMBTN_COOPFIND", "coop_find", 1) != 0; port_coopbump = setting("HMBTN_COOPBUMP", "coop_bump", 1) != 0; port_coopgive = setting("HMBTN_COOPGIVE", "coop_give", 1) != 0; }
     if (!platform_init()) { platform_message("Harvest Moon: Back to Nature", "SDL could not open a window."); return 1; }
     disc_find_file(EXE_NAME, &lba, &size);
     exe = (u8 *)malloc(size + 2048);
@@ -183,6 +187,7 @@ int main(int argc, char **argv) {
     spu_init();
     cd_init();
     timers_init();
+    { extern void link_init(void); second_init(); link_init(); }
     timers_watchdog();
     rt_boot(exe, size);
     return 0;

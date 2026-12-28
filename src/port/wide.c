@@ -45,6 +45,7 @@ OVL_HOOK(11, 800f5868, estate_point_on_screen) {
 static u32 packets(void) { return RD32(FRAME + 0x118); }
 static u32 packets2(void) { return RD32(0x800A4060u); }
 static void mark_new(u32 from, u32 from2, int kind) { glr_mark(from, packets(), kind); glr_mark(from2, packets2(), kind); }
+void wide_sides(int begin) { static u32 a, b; if (begin) { a = packets(); b = packets2(); } else mark_new(a, b, 1); }        /* what is drawn between may lie on the sides */
 
 /* The console kept 96000 and 12000 bytes for them. A wide picture shows more
  * plants and stones, so they get half a megabyte each, above the console's RAM. */

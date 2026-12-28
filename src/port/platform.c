@@ -6,6 +6,8 @@
 #include "port.h"
 #include "glr.h"
 #include "menu.h"
+#include "second.h"
+#include <SDL_syswm.h>
 int port_graphics_card = 1;      /* hmbtn.ini graphics_card = 0: the processor draws, as before */
 
 int platform_quit;
@@ -66,6 +68,7 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     if (fill < n) { memset(stream, 0, len); n = fill; started = 0; }
     for (i = 0; i < n; i++, r++) { o[i * 2] = ring[(r & (RING - 1)) * 2]; o[i * 2 + 1] = ring[(r & (RING - 1)) * 2 + 1]; }
     SDL_AtomicSet(&ring_r, r);
+    if (!port_first && !port_coopsound) memset(stream, 0, len);
 }
 
 int platform_init(void) {
@@ -126,7 +129,7 @@ void platform_present(void) {
     static int shots = -1;
     static u32 last_shot;
     if (shots < 0) shots = getenv("HMBTN_SHOTS") ? atoi(getenv("HMBTN_SHOTS")) : 0;
-    { extern int gpu_skip; u32 to = shots > 0 ? shots - vblank_count % shots : 99; gpu_skip = timers_turbo && to > 8 && to != (u32)shots && shots > 0; }
+    { extern int gpu_skip; u32 to = shots > 0 ? shots - vblank_count % shots : 99; gpu_skip = timers_turbo && !getenv("HMBTN_DRAWALL") && to > 8 && to != (u32)shots && shots > 0; }
     { static int to = -1; if (to < 0) to = getenv("HMBTN_SHOTTO") ? atoi(getenv("HMBTN_SHOTTO")) : 0; if (to && vblank_count > (u32)to) { fflush(NULL); _Exit(0); } }        /* tests end by themselves */
     { static int from = -1; if (from < 0) from = getenv("HMBTN_SHOTFROM") ? atoi(getenv("HMBTN_SHOTFROM")) : 0; if (vblank_count < (u32)from) { extern int gpu_skip; gpu_skip = timers_turbo && vblank_count + 100 < (u32)from; last_shot = vblank_count; if (port_hidden) return; } }
     if (port_hidden && !(shots > 0 && vblank_count / shots != last_shot / shots)) return;
@@ -177,8 +180,53 @@ static int pads_on(void) {
     been |= now;
     return now || !been;
 }
+/* two players: which of all controllers is the nth pads[]; both games count them in the same order */
+static int pads_all(void) { int i, n = 0; for (i = 0; i < PADS; i++) n += pads[i] != 0; return n; }
+static int two[2] = { -1, -1 };              /* tests: two controllers that only SDL knows */
+static const char *pad_path(int i) { const char *p = SDL_GameControllerPath(pads[i]); int id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])); return p ? p : id == two[0] && id >= 0 ? "a" : id == two[1] && id >= 0 ? "b" : ""; }
+static int pad_place(int i) {
+    int j, at = 0; const char *a = pad_path(i), *b;
+    for (j = 0; j < PADS; j++) if (j != i && pads[j]) { int d; b = pad_path(j); d = strcmp(b, a); if (d < 0 || (!d && j < i)) at++; }
+    return at;
+}
+/* one of the two has gone out: the other one stays with the player who has had it (0 or 1: which of the two it was; -1: there have never been two) */
+static int pad_left(void) {
+    static char was[2][300]; int i, k, n = pads_all();
+    if (n == 2) { for (i = 0; i < PADS; i++) if (pads[i] && !*pad_path(i)) return -1;
+        for (i = 0; i < PADS; i++) if (pads[i]) snprintf(was[pad_place(i) & 1], sizeof was[0], "%s", pad_path(i)); return -1; }
+    if (n == 1) for (i = 0; i < PADS; i++) if (pads[i]) for (k = 0; k < 2; k++) if (was[k][0] && !strcmp(was[k], pad_path(i)) && strcmp(was[0], was[1])) return k;
+    return -1;
+}
+static int pad_mine(int i) { int k; if (!pads[i]) return 0; k = pad_left(); return k >= 0 ? second_plays(k, 2) : second_plays(pad_place(i), pads_all()); }
+static int pads_heard(void) { static int t = -1; if (t < 0) t = port_hidden && getenv("HMBTN_PADS"); return t ? 1 : second_on() || !port_first ? second_front() : pads_on(); }
+/* the keyboard while the other one's window is in front */
+static const Uint8 *keys_(void) {
+    static Uint8 k[SDL_NUM_SCANCODES]; static const struct { short sc, scan, vk; } K[] = { { SDL_SCANCODE_BACKSPACE, 0, VK_BACK }, { SDL_SCANCODE_SPACE, 0, VK_SPACE }, { SDL_SCANCODE_RETURN, 0, VK_RETURN }, { SDL_SCANCODE_ESCAPE, 0, VK_ESCAPE },
+        { SDL_SCANCODE_UP, 0, VK_UP }, { SDL_SCANCODE_RIGHT, 0, VK_RIGHT }, { SDL_SCANCODE_DOWN, 0, VK_DOWN }, { SDL_SCANCODE_LEFT, 0, VK_LEFT }, { SDL_SCANCODE_Q, 0x10, 0 }, { SDL_SCANCODE_E, 0x12, 0 }, { SDL_SCANCODE_A, 0x1E, 0 }, { SDL_SCANCODE_D, 0x20, 0 },
+        { SDL_SCANCODE_Z, 0x2C, 0 }, { SDL_SCANCODE_W, 0x11, 0 }, { SDL_SCANCODE_V, 0x2F, 0 }, { SDL_SCANCODE_S, 0x1F, 0 }, { SDL_SCANCODE_C, 0x2E, 0 }, { SDL_SCANCODE_X, 0x2D, 0 } };
+    int left = pad_left(), how = second_keys(pads_all()), i, on; if (left >= 0 && (second_on() || !port_first)) how = second_plays(left, 2) ? 0 : 2;        /* his has gone out: the keys are for him */
+    on = how == 2 && !port_hidden && second_front(); if (how == 1) return SDL_GetKeyboardState(NULL);
+    for (i = 0; i < (int)(sizeof K / sizeof *K); i++) k[K[i].sc] = on && (GetAsyncKeyState(K[i].vk ? K[i].vk : (int)MapVirtualKeyA((UINT)K[i].scan, MAPVK_VSC_TO_VK)) & 0x8000) != 0;
+    return k;
+}
 /* tests: HMBTN_PAD=1 plays HMBTN_INPUT on a controller of SDL's own; HMBTN_PADGONE="1200:1260" unplugs it for that time */
-static u16 scripted_buttons(void);
+static u16 scripted_buttons(void); static u16 scripted(const char *s);
+static const signed char to_sdl[16] = { 4, 7, 8, 6, -1, -1, -1, -1, -1, -1, 9, 10, 3, 1, 0, 2 };       /* the directions go by the left stick */
+static void press(int id, u16 b) {
+    SDL_Joystick *j = SDL_JoystickFromInstanceID(id); int i; if (!j) return;
+    for (i = 0; i < 16; i++) if (to_sdl[i] >= 0) SDL_JoystickSetVirtualButton(j, to_sdl[i], b >> i & 1);
+    SDL_JoystickSetVirtualAxis(j, 0, b >> 5 & 1 ? 32767 : b >> 7 & 1 ? -32768 : 0); SDL_JoystickSetVirtualAxis(j, 1, b >> 6 & 1 ? 32767 : b >> 4 & 1 ? -32768 : 0);
+}
+/* tests: HMBTN_PADS="a|b": two controllers that both games see, a script for each; the second player's game finds them the other way round; HMBTN_PADSGONE="b:3000:3200" */
+static int plug(void) { SDL_VirtualJoystickDesc d; int v; memset(&d, 0, sizeof d); d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER; d.naxes = 6; d.nbuttons = 15; d.button_mask = 0x7FFF; d.axis_mask = 0x3F; d.name = "test"; v = SDL_JoystickAttachVirtualEx(&d); return v < 0 ? -1 : SDL_JoystickGetDeviceInstanceID(v); }
+static void unplug(int id) { int i; for (i = 0; i < SDL_NumJoysticks(); i++) if (SDL_JoystickGetDeviceInstanceID(i) == id) { SDL_JoystickDetachVirtual(i); return; } }
+static void two_pads(void) {
+    static char s[2][4000]; static unsigned from, to; static int n = -1, which = -1; int k, i;
+    if (n < 0) { const char *e = getenv("HMBTN_PADS"), *g = getenv("HMBTN_PADSGONE"), *m; n = 0; if (e) { m = strchr(e, '|'); n = m ? 2 : 1; snprintf(s[0], sizeof s[0], "%.*s", (int)(m ? m - e : (int)strlen(e)), e); if (m) snprintf(s[1], sizeof s[1], "%s", m + 1); } if (g) { which = *g == 'b'; sscanf(g + 1, ":%u:%u", &from, &to); } }
+    for (i = 0; i < n; i++) { int want; k = port_first ? i : n - 1 - i; want = !(k == which && vblank_count >= from && vblank_count < to); if (want && two[k] < 0) two[k] = plug(); else if (!want && two[k] >= 0) { unplug(two[k]); two[k] = -1; } if (two[k] >= 0) press(two[k], scripted(s[k])); }
+    if (n) for (i = 0; i < PADS; i++) if (pads[i]) { static u16 seen[PADS]; u16 b = 0; if (pad_mine(i) && pads_heard()) b = SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_A) | (SDL_GameControllerGetAxis(pads[i], SDL_CONTROLLER_AXIS_LEFTX) > 9000) << 1 | (SDL_GameControllerGetAxis(pads[i], SDL_CONTROLLER_AXIS_LEFTX) < -9000) << 2; if (b != seen[i]) rt_log("pads: %s plays with %s: %x, blank %u\n", port_first ? "the first" : "the second", pad_path(i), b, vblank_count); seen[i] = b; }
+    if (n) { static int was = -1; int left = pad_left(), how = left >= 0 ? (second_plays(left, 2) ? 0 : 2) : second_keys(pads_all()), now = how * 10 + second_front(); if (now != was) rt_log("pads: %s: keys %s, a window of ours in front %d, blank %u\n", port_first ? "the first" : "the second", how == 2 ? "are his" : how ? "while his window is in front" : "are not his", now % 10, vblank_count); was = now; }
+}
 static int pad_test(void) {
     static int on = -1; static unsigned from, to; int want;
     if (on < 0) { on = getenv("HMBTN_PAD") != 0; if (getenv("HMBTN_PADGONE")) sscanf(getenv("HMBTN_PADGONE"), "%u:%u", &from, &to); }
@@ -203,8 +251,20 @@ static int pad_test(void) {
     return 1;
 }
 
+HWND platform_hwnd(void) { SDL_SysWMinfo i; SDL_VERSION(&i.version); return win && SDL_GetWindowWMInfo(win, &i) && i.subsystem == SDL_SYSWM_WINDOWS ? i.info.win.window : 0; }
+/* two players: this window's part of the screen; bare: without a frame */
+void platform_place(int bare, int x, int y, int w, int h) {
+    HWND o = platform_hwnd(); menu_show(!bare); SDL_SetWindowBordered(win, bare ? SDL_FALSE : SDL_TRUE);
+    if (o) SetWindowPos(o, 0, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (!port_first) SDL_SetWindowTitle(win, "Harvest Moon: Back to Nature - Player 2");
+}
+void platform_unplace(const RECT *r, int full) {
+    HWND o = platform_hwnd(); SDL_SetWindowBordered(win, SDL_TRUE); menu_show(1); if (o) SetWindowPos(o, HWND_NOTOPMOST, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (full) platform_full(1);
+}
 int platform_full(int change) {       /* full screen or not */
     u32 f = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (second_on() || !port_first) return port_coopview < 2;        /* the two have shared the screen */
     if (!change) return f != 0;
     if (!f) menu_show(0);
     SDL_SetWindowFullscreen(win, f ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
@@ -214,7 +274,7 @@ int platform_full(int change) {       /* full screen or not */
 
 void platform_pump(void) {
     SDL_Event e;
-    pad_test();
+    pad_test(); two_pads(); second_tick(); { extern void online_tick(void); online_tick(); } { extern void link_pump(void); link_pump(); }
     {   /* HMBTN_KEYS="2400:F3,2600:grass": those keys and menu lines at those vertical blanks, for tests */
         static const char *k; static int on = -1;
         if (on < 0) { k = getenv("HMBTN_KEYS"); on = k != 0; }
@@ -241,7 +301,7 @@ void platform_pump(void) {
             if (e.key.keysym.sym == SDLK_F3) menu_next_scale(); else menu_widescreen();
         }
     }
-    if (platform_quit) exit(0);
+    if (platform_quit) { extern void online_end(void); online_end(); exit(0); }
 }
 
 void platform_message(const char *title, const char *text) {
@@ -253,10 +313,11 @@ void platform_message(const char *title, const char *text) {
  * 8 L2 9 R2 10 L1 11 R1 12 Triangle 13 Circle 14 Cross 15 Square */
 /* HMBTN_INPUT="4000:start,4200:cross,...": buttons pressed for 6 blanks at
  * those vertical blank counts (testing without hands) */
-static u16 scripted_buttons(void) {
+int test_letgo;        /* films: HMBTN_AUTOCATCH=<blank>: from then on he lets go of the button when a fish bites */
+static u16 scripted_buttons(void) { extern u16 share_test_keys(void); u16 k = share_test_keys(); if (!k) k = scripted(getenv("HMBTN_INPUT")); return test_letgo ? k & ~0x80 & ~0x8000 : k; }
+static u16 scripted(const char *s) {
     static const char *names[16] = { "select", "l3", "r3", "start", "up", "right", "down", "left",
                                      "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square" };
-    const char *s = getenv("HMBTN_INPUT");
     u16 b = 0;
     while (s && *s) {
         unsigned at = (unsigned)strtoul(s, (char **)&s, 10);
@@ -316,7 +377,7 @@ static void capture_frame(void) {
 }
 
 u16 platform_pad_buttons(int port) {
-    const Uint8 *k = SDL_GetKeyboardState(NULL);
+    const Uint8 *k = keys_();
     u16 b = virtual_pad >= 0 || getenv("HMBTN_PAD") ? 0 : scripted_buttons(); int n;
     if (port != 0) return 0;
     if (k[SDL_SCANCODE_BACKSPACE] || k[SDL_SCANCODE_SPACE]) b |= 1 << 0;
@@ -334,7 +395,7 @@ u16 platform_pad_buttons(int port) {
     if (k[SDL_SCANCODE_V] || k[SDL_SCANCODE_S]) b |= 1 << 13;
     if (k[SDL_SCANCODE_C] || k[SDL_SCANCODE_KP_ENTER]) b |= 1 << 14;
     if (k[SDL_SCANCODE_X]) b |= 1 << 15;
-    if (pads_on()) for (n = 0; n < PADS; n++) if (pads[n]) {
+    if (pads_heard()) for (n = 0; n < PADS; n++) if (pad_mine(n)) {
         SDL_GameController *pad = pads[n]; u16 was = b;
         static const struct { SDL_GameControllerButton sb; int bit; } map[] = {
             { SDL_CONTROLLER_BUTTON_BACK, 0 }, { SDL_CONTROLLER_BUTTON_START, 3 },
@@ -361,9 +422,9 @@ int platform_sticks(u8 *o) {
     static const SDL_GameControllerAxis ax[4] = { SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY };
     int i, k, n, any = 0, best[2] = { 0, 0 };
     for (i = 0; i < 4; i++) o[i] = 128;
-    for (n = 0; n < PADS; n++) if (pads[n]) {
+    for (n = 0; n < PADS; n++) if (pad_mine(n)) {
         any = 1;
-        if (pads_on()) for (k = 0; k < 2; k++) {            /* the stick that is pushed furthest */
+        if (pads_heard()) for (k = 0; k < 2; k++) {            /* the stick that is pushed furthest */
             int x = SDL_GameControllerGetAxis(pads[n], ax[k * 2]), y = SDL_GameControllerGetAxis(pads[n], ax[k * 2 + 1]), far_ = abs(x) + abs(y);
             if (far_ > best[k]) { best[k] = far_; o[k * 2] = (u8)((x >> 8) + 128); o[k * 2 + 1] = (u8)((y >> 8) + 128); if (far_ > 12000) used = n; }
         }
@@ -373,7 +434,7 @@ int platform_sticks(u8 *o) {
 void platform_rumble(int small, int large) {
     static int ps, pl; static u32 since;
     SDL_GameController *pad = pads[used];
-    if (!pad || port_hidden) return;
+    if (!pad || port_hidden || !pad_mine(used)) return;
     if (small == ps && large == pl && (!(small || large) || vblank_count - since < 30)) return;
     ps = small; pl = large; since = vblank_count;
     SDL_GameControllerRumble(pad, (Uint16)(large * 257), small ? 0x8000 : 0, 1000);

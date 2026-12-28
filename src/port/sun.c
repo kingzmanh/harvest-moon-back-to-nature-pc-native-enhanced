@@ -60,10 +60,11 @@ static const char *DVS =
 static const char *DFS =
 "#version 450 core\n"
 "in vec2 f_uv; flat in uint f_page; layout(binding=0) uniform usampler2D vram;\n"
-"uint word(uint x, uint y) { return texelFetch(vram, ivec2(x & 1023u, y & 511u), 0).r; }\n"
+"uint word(uint x, uint y) { return texelFetch(vram, ivec2(x & 1023u, y & 1023u), 0).r; }\n"
 "void main() {\n"
 "  if (f_page == 0xFFFFFFFFu) return;\n"
-"  uvec2 t = uvec2(clamp(f_uv, 0.0, 255.0)); uint x = (f_page & 15u) * 64u, y = (f_page >> 4 & 1u) * 256u + t.y, dep = f_page >> 7 & 3u, cx = (f_page >> 16 & 63u) * 16u, cy = f_page >> 22, c;\n"
+"  if ((f_page >> 12 & 15u) > uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u)[(uint(gl_FragCoord.x) & 3u) + (uint(gl_FragCoord.y) & 3u) * 4u]) discard;\n"
+"  uvec2 t = uvec2(clamp(f_uv, 0.0, 255.0)); uint x = (f_page & 15u) * 64u, y = (f_page >> 4 & 1u) * 256u + (f_page >> 11 & 1u) * 512u + t.y, dep = f_page >> 7 & 3u, cx = (f_page >> 16 & 63u) * 16u, cy = f_page >> 22, c;\n"
 "  if (dep == 0u) c = word(cx + (word(x + (t.x >> 2), y) >> ((t.x & 3u) * 4u) & 15u), cy);\n"
 "  else if (dep == 1u) c = word(cx + (word(x + (t.x >> 1), y) >> ((t.x & 1u) * 8u) & 255u), cy);\n"
 "  else c = word(x + t.x, y);\n"
@@ -239,7 +240,7 @@ static void faces(pile_t *l, u32 base, u32 ob, int trees, int all) {
         u32 h = RD32(p), mode = h >> 24; const u8 *f; wall_t q[4]; float top = 1e9f, low = -1e9f; u32 page = 0xFFFFFFFFu;
         if ((mode & 0xE0) != 0x20) break;
         f = F[(mode >> 2 & 1) | (mode >> 3 & 1) << 1 | (mode >> 4 & 1) << 2];
-        if (f[4]) page = RD16(p + f[1] + 6) | (u32)RD16(p + f[1] + 2) << 16;
+        if (f[4]) page = (RD16(p + f[1] + 6) & 0xFFFu) | (u32)RD16(p + f[1] + 2) << 16;
         for (k = 0; k < f[0]; k++) {
             int vi = RD16(p + f[2] + k * 2); u32 a = vt + (vi < nv ? vi : 0) * 8;
             q[k] = (wall_t){ (s16)RD16(a), (s16)RD16(a + 2), (s16)RD16(a + 4), f[4] ? RD8(p + f[1] + k * 4) + 0.5f : 0, f[4] ? RD8(p + f[1] + k * 4 + 1) + 0.5f : 0, page };

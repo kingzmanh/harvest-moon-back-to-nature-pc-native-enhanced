@@ -52,6 +52,13 @@ void after_saved(const u8 *data, u32 len) {
     bad = ferror(f); if (fclose(f) || bad) { remove(FILE_ ".new"); rt_log("after: cannot write " FILE_ "\n"); } else { remove(FILE_); rename(FILE_ ".new", FILE_); }
 }
 void after_read(const u8 *data, u32 len) { kept_t k[KEPT]; int i, n = all_kept(k); u32 m = mark_of(data, len); waits = 99; waits_no = 0; for (i = 0; i < n; i++) if (k[i].mark == m) { waits = k[i].half; waits_no = k[i].number; break; } }
+/* two players: the same storm, and what is gone is gone for both */
+static u32 leaves_map;
+void after_past(s16 *p) { p[0] = (s16)since; p[1] = (s16)half; p[2] = (s16)number; p[3] = 0; }
+void after_same(const s16 *p, int whole) {
+    if (whole && (p[0] != since || p[2] != number)) { since = p[0]; number = p[2]; half = p[1]; leaving = 0; }
+    if (since == 0 && p[0] == 0 && p[1] && !half) { half = 1; leaving = in_play() && outdoors(); leaves_map = RD32(AREA_MAP); }
+}
 void after_start(void) {
     if (getenv("HMBTN_AFTERKEEP")) { static const u8 a[4] = "one", b[4] = "two"; int i; since = 0; half = atoi(getenv("HMBTN_AFTERKEEP")) == 1; number = 45; after_saved(a, 4); since = 99; after_saved(b, 4); for (i = 0; i < 2; i++) { after_read(i ? b : a, 4); rt_log("after: save %d has %d, number %d\n", i, waits, waits_no); } after_read(a, 4); }      /* tests: a save with a storm and one without */
     since = waits < 2 ? 0 : 99; half = waits == 1; leaving = 0; number = waits_no; waits = 99;
@@ -65,9 +72,10 @@ static int minutes(void) { int t = RD16(SEASON + 6) * 60 + RD16(SEASON + 8); ret
 float after_share(void) { return after_age() < 0 ? 0 : (half && !leaving ? 0.5f : 1) * AMT(AFTER); }
 int after_leaving(void) { return leaving; }
 void after_tick(void) {         /* every picture, wherever he is */
+    { extern void link_frame(void); link_frame(); }
     static int farm; int here = in_play(), house = here && RD32(AREA_MAP) >= PLACED && !cave_here() && !rooms_buried(), home = here && on_farm() && outdoors();
     if (!half && (house || home) && minutes() >= 720) { half = 1; leaving = home && farm; if (getenv("HMBTN_AFTERLOG")) rt_log("after: half of it goes at minute %d, blank %u, map %u, %s\n", minutes() + 360, vblank_count, RD32(AREA_MAP), leaving ? "piece by piece" : "at once"); }
-    if (here && !home) leaving = 0;
+    if (here && !home && !(leaving && leaves_map == RD32(AREA_MAP) && outdoors())) leaving = 0;
     farm = home;
 }
 

@@ -67,7 +67,7 @@ typedef struct {
     int disp_x, disp_y, disp_w, disp_h, disp_rgb24, disp_on, disp_interlace;
 } gpu_state_t;
 extern gpu_state_t gpu;
-extern u16 vram[1024 * 512];
+extern u16 vram[1024 * 1024];
 void gpu_reset(void);
 void gpu_gp0(u32 w);
 void gpu_write_vram(int x, int y, int w, int h, const u16 *src);

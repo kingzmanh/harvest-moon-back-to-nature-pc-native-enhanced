@@ -13,7 +13,7 @@ export TMP  := $(shell cygpath -m "$(CURDIR)/$(B)/tmp")
 export TEMP := $(TMP)
 
 SDL_CFLAGS :=$(shell sdl2-config --cflags | sed 's/-Dmain=SDL_main//')
-SDL_LIBS   := $(shell sdl2-config --libs | sed 's/-lSDL2main//;s/-mwindows//') -lcomdlg32
+SDL_LIBS   := $(shell sdl2-config --libs | sed 's/-lSDL2main//;s/-mwindows//') -lcomdlg32 -lws2_32 -lbcrypt -liphlpapi
 
 CFLAGS_GEN  := -std=gnu11 -O2 -g0 -fwrapv -fno-strict-aliasing -w -Isrc/port
 CFLAGS_PORT := -DSDL_MAIN_HANDLED -std=gnu11 -O2 -g -Wall -Wno-unused-function -fwrapv -fno-strict-aliasing -Isrc/port -Isrc/gen $(SDL_CFLAGS)

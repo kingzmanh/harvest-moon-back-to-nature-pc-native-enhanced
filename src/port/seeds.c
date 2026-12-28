@@ -14,6 +14,7 @@
 #include "water.h"
 #include "wind.h"
 #include "wet.h"
+#include "mirror.h"
 #include "dew.h"
 #include "sun.h"
 
@@ -41,7 +42,10 @@ static int cell(float x, float z) { int i = (int)floorf((x - land.x) / land.step
 
 enum { GONE, FLIES, LIES };
 typedef struct { float p[3], v[3], tilt, own, phase, life, grow; int state; } seed_t;
-static seed_t fly[MOST]; static float hero[3], walk[3], clock_, brushed[256]; static int was_map = -1, let_go, by_him;
+static seed_t fly[MOST]; static float clock_, brushed[256]; static int was_map = -1, let_go, by_him;
+MIRROR_WALKERS
+#define hero men__[who__]
+#define walk pace__[who__]
 
 static void loose(const float *head, float push_x, float push_z, float up) {
     int i; float a = among(0, 2 * PI), e = among(-0.3f, 1.2f);       /* one after the other */
@@ -59,7 +63,7 @@ static int giving(int rain) {       /* do the clocks stand open? */
 static float lively(void) { int s = flowers_season(); return s == 0 ? 1.0f : s == 1 ? 0.75f : 0.5f; }
 
 static void live(seed_t *f, int wet) {
-    float gust = wind_at(f->p[0], f->p[2]), calm = 0.35f * wind_strength, eddy = 0.55f * sinf(clock_ * (0.21f + 0.17f * f->own) + f->own * 40), wx = wind_dir[0] * cosf(eddy) - wind_dir[1] * sinf(eddy), wz = wind_dir[0] * sinf(eddy) + wind_dir[1] * cosf(eddy), fast = 38 + 270 * gust, high, sink, ax, az, away, pace; int c = cell(f->p[0], f->p[2]), k;
+    nearest_to(f->p[0], f->p[2]); float gust = wind_at(f->p[0], f->p[2]), calm = 0.35f * wind_strength, eddy = 0.55f * sinf(clock_ * (0.21f + 0.17f * f->own) + f->own * 40), wx = wind_dir[0] * cosf(eddy) - wind_dir[1] * sinf(eddy), wz = wind_dir[0] * sinf(eddy) + wind_dir[1] * cosf(eddy), fast = 38 + 270 * gust, high, sink, ax, az, away, pace; int c = cell(f->p[0], f->p[2]), k;
     if (f->grow < 0) { f->grow += DT; return; }
     if (f->state == LIES) { f->grow -= DT / 2.5f; if (f->grow <= 0) f->state = GONE; return; }
     if (c < 0) { f->grow -= DT / 0.8f; if (f->grow <= 0) { f->state = GONE; return; } }        /* over the edge of the land */
@@ -79,9 +83,9 @@ static void live(seed_t *f, int wet) {
 }
 
 static void step(int rain) {
-    static u32 last; u32 d = vblank_count - last; int i, k, n = flowers_clocks(), open; float at[3], q[3], gives; last = vblank_count; if (d > 120) d = 1; if (!d) return;
+    static u32 last; MIRROR(MR_SEEDS, last, PIECE(fly), PIECE(brushed), PIECE(seed), PIECE(clock_), PIECE(last)); if (mirror_new) { guard_list(fly, sizeof *fly, MOST, 0, 0); guard_floats(brushed, sizeof brushed, 1e6f); guard_floats(&clock_, 4, 1e9f); } u32 d = vblank_count - last; int i, k, n = flowers_clocks(), open; float at[3], q[3], gives; last = vblank_count; if (d > 120) d = 1; if (!d) return;
     for (k = 0; k < 3; k++) at[k] = (float)(s32)RD32(HERO + k * 4);
-    for (k = 0; k < 3; k++) { float s = (at[k] - hero[k]) / (d * DT); hero[k] = at[k]; walk[k] = fabsf(s) > 1500 ? 0 : walk[k] * 0.5f + s * 0.5f; }
+    who__ = 0; walkers(at, d);
     open = giving(rain); gives = open ? lively() * AMT(SEEDS) / EACH * DT * 3 : 0;
     for (; d; d--) {
         clock_ += DT; if (clock_ > 7200) clock_ -= 7200;
@@ -95,10 +99,11 @@ static void step(int rain) {
         for (i = 0; i < n && i < 256; i++) if (brushed[i] > 0) brushed[i] -= DT;
         for (i = 0; i < MOST; i++) if (fly[i].state != GONE) live(&fly[i], rain);
     }
-    if (open && port_amount[AM_SEEDS] > 0 && hypotf(walk[0], walk[2]) > 40) for (i = 0; i < n && i < 256; i++) {        /* he brushes past one */
+    for (who__ = 0; who__ <= two__; who__++) if (open && port_amount[AM_SEEDS] > 0 && hypotf(walk[0], walk[2]) > 40) for (i = 0; i < n && i < 256; i++) {        /* he brushes past one */
         if (brushed[i] > 0) continue; flowers_clock(i, q); if (hypotf(q[0] - hero[0], q[2] - hero[2]) > 95 || fabsf(q[1] - hero[1]) > 260) continue;
         brushed[i] = 25; by_him++; for (k = 3 + (int)(rnd() * 4); k > 0; k--) loose(q, walk[0] * 0.25f, walk[2] * 0.25f, 75);
     }
+    who__ = 0; TRACE('d', fly, MOST, state);
 }
 
 /* he comes to a place: some are on their way already */

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "gulls.h"
+#include "mirror.h"
 #include "water.h"
 #include "wind.h"
 #include "sun.h"
@@ -102,7 +103,7 @@ typedef struct {
     int state, to, young, leaves; float p[3], size, own, face, pitch, roll, open, flap, beat, lift, legs, look, look_to, nod, nod_to, wait, act, walk, stride, burst;
     float cx, cz, r, way, h, vy, speed, path[4][3], t, T, ground;
 } gull_t;
-static gull_t gull[GULLS]; static int ngull, minutes, stormy, winter; static float hero[3], hero_speed, clock_; static u32 since;
+static gull_t gull[GULLS]; static int ngull, minutes, stormy, winter; static float hero[3], hero_speed, clock_; static u32 since; MIRROR_MEN
 
 static void bez(const gull_t *b, float s, float *p, float *d) {
     float r = 1 - s; int k;
@@ -174,7 +175,7 @@ static void sail(gull_t *b) {
 static void live(void) {
     int i, night = minutes < 330 || minutes >= 1140, rests = night || stormy; clock_ += DT;
     for (i = 0; i < ngull; i++) {
-        gull_t *b = &gull[i]; float q[3], d[3], s, u, l, near_ = hypotf(b->p[0] - hero[0], b->p[2] - hero[2]);
+        gull_t *b = (near_to(gull[i].p[0], gull[i].p[2]), &gull[i]); float q[3], d[3], s, u, l, near_ = hypotf(b->p[0] - hero[0], b->p[2] - hero[2]);
         if (b->state == GONE) {
             if (rests || (b->wait -= DT) > 0) continue;
             circle(b); b->state = SAILS; b->open = 1; b->p[0] = 7600; b->p[2] = among(-3000, 6500); b->p[1] = LEVEL - b->h; b->face = PI; continue;
@@ -311,7 +312,9 @@ static int init(void) {
     rt_log("gulls: %d triangles on %d corners\n", nix / 3, nmesh); done = 1; return 1;
 }
 int gulls_ready(void) { return gpu_gl && port_gulls && outdoors() && RD16(AREA_PLACE) == SEA_PLACE && init(); }
-void gulls_step(const view_t *v) {
+static void step(const view_t *v);
+void gulls_step(const view_t *v) { MIRROR(MR_GULLS, since, PIECE(gull), PIECE(ngull), PIECE(seed), PIECE(clock_), PIECE(since)); if (mirror_new) { static const span_t s[] = { { 0, 4 }, { 0, 4 }, { 0, 1 }, { 0, 1 } }; guard_list(gull, sizeof *gull, GULLS, s, 4); ngull = guard_int(ngull, 0, GULLS); guard_floats(&clock_, 4, 1e9f); } step(v); TRACE('g', gull, ngull, state); }
+static void step(const view_t *v) {
     u32 d = vblank_count - since; float p[3]; int k, w = RD16(WEATHER), now = wings_land() * 64 + RD16(SEASON + 2); static int was = -1; since = vblank_count; (void)v;
     for (k = 0; k < 3; k++) p[k] = (float)(s32)RD32(HERO + k * 4);
     minutes = RD16(HOUR) * 60 + RD16(MINUTE); stormy = w == 3 || w == 4; winter = (RD16(SEASON) & 3) == 3;
@@ -319,7 +322,7 @@ void gulls_step(const view_t *v) {
         was = now; seed = getenv("HMBTN_SEED") ? (u32)atoi(getenv("HMBTN_SEED")) * 2654435761u | 1 : (seed ^ vblank_count * 2654435761u ^ (u32)SDL_GetPerformanceCounter()) | 1; for (k = 0; k < 8; k++) rnd(); memcpy(hero, p, 12); hero_speed = 0; arrive(); d = 1; }      /* he comes to the beach */
     if (d > 120) d = 1;
     hero_speed += (hypotf(p[0] - hero[0], p[2] - hero[2]) / (d ? d : 1) * 60 - hero_speed) * .2f; memcpy(hero, p, 12);
-    for (; d; d--) live();
+    men_in(); for (; d; d--) live(); men_out();
     { static int on = -1; static char was_[GULLS + 1]; char b[GULLS + 1] = ""; if (on < 0) on = getenv("HMBTN_GULLLOG") != 0; if (on) { for (k = 0; k < ngull; k++) b[k] = "-sPSW"[gull[k].state]; if (strcmp(b, was_)) { strcpy(was_, b); rt_log("gulls: %d:%02d %s\n", minutes / 60, minutes % 60, b); } } }        /* tests: -: away, s: sails, P: comes down or goes up, S: on the sand, W: on the water */
 }
 static int seen(const view_t *v, const float *p, float pad) {

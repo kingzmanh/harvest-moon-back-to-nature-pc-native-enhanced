@@ -51,6 +51,8 @@ HLE_FN(8003b68c, LoadImage) {
     if (r.w <= 0 || r.h <= 0) { V0 = 0; return; }
     if (n > 1024 * 512) n = 1024 * 512;
     for (i = 0; i < n; i++) tmp[i] = (u16)RD16(src + i * 2);
+    if (r.w == 256 && r.h == 1) { extern void wed_colours(u16 *c); wed_colours(tmp); }
+    { extern int link_role; extern int coop_scene_picture(u16 *data, int w, int h); extern void coop_scene_list(int x, int y); if (link_role && r.h == 1 && coop_scene_picture(tmp, r.w, r.h)) coop_scene_list(r.x, r.y); }
     gpu_write_vram(r.x, r.y, r.w, r.h, tmp);
     V0 = 0;
 }

@@ -11,3 +11,4 @@ u32  shed_dawn(void);                        /* when this day began */
 void shed_step(void);                       /* once for every picture */
 void shed_draw(const view_t *v, int sunny); /* when the trees are drawn */
 void shed_sound(s16 *pcm, int frames);
+void shed_same(int dry, u32 dawn);       /* two games: the days without snow are those of the first player */

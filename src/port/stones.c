@@ -75,15 +75,17 @@ void o11_800d6a94(void); void o11_800d666c(void); void o11_800ccf58(void);
 static void test_hold(void) {       /* tests: HMBTN_HOLD=5a,57,.. in his hands, the next one every HMBTN_HOLDFOR ticks */
     static const char *t; static int on = -1, wait, had; static u32 since; int code;
     if (on < 0) { t = getenv("HMBTN_HOLD"); on = t != 0; }
-    if (!on || vblank_count < 2300 || !in_play() || wait-- > 0 || !t || sscanf(t, "%x", (unsigned *)&code) != 1) return;
+    { extern int court_hold; if (court_hold && in_play()) { code = court_hold; court_hold = 0; A0 = (u32)code; o11_800d6a94(); WR16(0x80071A8A, code); WR16(0x80071A8C, 0); WR16(0x80071A8E, 1); A0 = 0x80071A00u; o11_800ccf58(); return; } }
+    if (!on || vblank_count < (getenv("HMBTN_HOLDAT") ? (u32)atoi(getenv("HMBTN_HOLDAT")) : 2300) || !in_play() || wait-- > 0 || !t || sscanf(t, "%x", (unsigned *)&code) != 1) return;
     if (had) { if (glr_held_last <= since + 4) rt_log("tests: %x keeps its old picture\n", (unsigned)had); A0 = (u32)had; o11_800d666c(); }
-    A0 = (u32)code; o11_800d6a94(); WR16(0x80071A8A, code); WR16(0x80071A8C, 0); WR16(0x80071A8E, 1); A0 = 0x80071A00u; o11_800ccf58(); rt_log("tests: holds %x\n", (unsigned)code); { int r, c, q; for (r = 0; r < 2; r++) for (c = 0; c < 9; c++) if (RD16(0x800A0494u + (u32)(r * 9 + c) * 2)) { char b[200]; int n = 0; for (q = 0; q < 15; q++) n += sprintf(b + n, " %d", (s16)RD16(0x800A04B8u + (u32)(r * 9 + c) * 30 + (u32)q * 2)); rt_log("tests: cell %d %d item %x:%s\n", r, c, RD16(0x800A0494u + (u32)(r * 9 + c) * 2), b); } }
+    A0 = (u32)code; o11_800d6a94(); WR16(0x80071A8A, code); WR16(0x80071A8C, getenv("HMBTN_HOLDSCORE") ? atoi(getenv("HMBTN_HOLDSCORE")) : 0); WR16(0x80071A8E, 1); A0 = 0x80071A00u; o11_800ccf58(); rt_log("tests: holds %x\n", (unsigned)code); { int r, c, q; for (r = 0; r < 2; r++) for (c = 0; c < 9; c++) if (RD16(0x800A0494u + (u32)(r * 9 + c) * 2)) { char b[200]; int n = 0; for (q = 0; q < 15; q++) n += sprintf(b + n, " %d", (s16)RD16(0x800A04B8u + (u32)(r * 9 + c) * 30 + (u32)q * 2)); rt_log("tests: cell %d %d item %x:%s\n", r, c, RD16(0x800A0494u + (u32)(r * 9 + c) * 2), b); } }
     since = vblank_count; had = code; wait = getenv("HMBTN_HOLDFOR") ? atoi(getenv("HMBTN_HOLDFOR")) : 1 << 30; t = strchr(t, ','); if (t) t++;
 }
 void o11_800dbd78(void);
 OVL_HOOK(11, 801212c4, item_requests_tick_all) {
     o11_801212c4_orig(); test_hold(); soil_tick();
-    { static int ev = -1; if (ev < 0) ev = getenv("HMBTN_EVENT") ? atoi(getenv("HMBTN_EVENT")) : 0; if (ev && vblank_count > 2760) { cpu_t was = cpu; u32 q; A0 = A1 = A2 = 0; o11_800dbd78(); q = V0; if (q) { WR16(q + 2, ev); WR16(q + 4, RD16(AREA_PLACE)); WR16(q + 6, 1); rt_log("tests: event %d asked for\n", ev); } ev = 0; cpu = was; } }        /* tests: that event of the game, here and now */
+    { static int w = -2; if (w == -2) w = getenv("HMBTN_EVENTWHO") ? atoi(getenv("HMBTN_EVENTWHO")) : -1; if (w >= 0 && vblank_count > 2760 && vblank_count < 2790) { WR16(0x80071A22, w); } }        /* tests: whom he talks to in that event */
+    { static int ev = -1; if (ev < 0) ev = getenv("HMBTN_EVENT") ? atoi(getenv("HMBTN_EVENT")) : 0; if (ev && vblank_count > (getenv("HMBTN_EVENTAT") ? (u32)atoi(getenv("HMBTN_EVENTAT")) : 2760u)) { cpu_t was = cpu; u32 q; A0 = A1 = A2 = 0; o11_800dbd78(); q = V0; if (q) { WR16(q + 2, ev); WR16(q + 4, RD16(AREA_PLACE)); WR16(q + 6, 1); rt_log("tests: event %d asked for\n", ev); } ev = 0; cpu = was; } }        /* tests: that event of the game, here and now */
     if (getenv("HMBTN_EVENTLOG") && vblank_count % 60 < 2) rt_log("event: base %x at %x step %d state %d\n", RD32(0x801291B0u), RD32(0x801291B4u), RD32(0x80129224u), RD32(0x800742ACu));
     { static int to = -1; if (to < 0) to = getenv("HMBTN_EVENTSTEP") ? atoi(getenv("HMBTN_EVENTSTEP")) : 0; if (to && vblank_count > 2800 && RD32(0x801291B0u) && RD32(0x800742ACu) == 1) { WR32(0x801291B4u, RD32(0x801291B0u) + (u32)to * 16); WR32(0x80129224u, to); rt_log("tests: on to step %d of it\n", to); to = 0; } }
     { static int on = -1; if (on < 0) on = getenv("HMBTN_MINEHOLE") != 0; if (on) WR16(0x8012D112, 100); }        /* tests: every dig finds the hole down */
@@ -124,6 +126,7 @@ static int known_picture(const glr_vtx_t *v, const glr_prim_t *p) {
     for (n = 0; n < (int)(sizeof carried / sizeof *carried) && carried[n].sum != sum; n++) {}
     if (n == (int)(sizeof carried / sizeof *carried) || !ours(carried[n].kind)) return 0;
     x0 = LOW(x) + carried[n].x + rock_model[carried[n].kind].foot[0]; y0 = LOW(y) + carried[n].y + rock_model[carried[n].kind].foot[1];
+    hand_known(carried[n].kind == STONE ? 0x3A : carried[n].kind == BRANCH ? 0x3E : carried[n].kind == LOG ? 0x3F : 0, w, h, x0 - LOW(x), y0 - LOW(y));
     for (i = 0; i < nhand; i++) if (hand[i].x == x0 && hand[i].y == y0) return 1;
     if (nhand == HANDS) return 0;
     hand[nhand].x = x0; hand[nhand].y = y0; hand[nhand].kind = carried[n].kind; hand[nhand++].away = glr_list_index * 16.0f + 8.0f;

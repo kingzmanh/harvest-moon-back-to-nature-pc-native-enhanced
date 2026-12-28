@@ -9,6 +9,7 @@
 #include <string.h>
 #include "amount.h"
 #include "jump.h"
+#include "mirror.h"
 #include "lilies.h"
 #include "catch.h"
 #include "fish.h"
@@ -126,7 +127,7 @@ static int begin(int must, const leap_t *same) {        /* must: a test wants to
     for (k = 0; k < 8; k++) { float a = q.yaw + (k & 1 ? -1 : 1) * ((k + 1) / 2) * PI / 4, py; if (room(q.x + cosf(a) * D, q.z + sinf(a) * D, 110, &py) && room(q.x + cosf(a) * D * 0.5f, q.z + sinf(a) * D * 0.5f, 60, &py) && fabsf(py - y) < 6) { q.yaw = a; break; } }
     if (k == 8 || !room(q.x, q.z, 60, &y)) return 0;
     if (hypotf(q.x + cosf(q.yaw) * D - (float)(s32)RD32(HERO), q.z + sinf(q.yaw) * D - (float)(s32)RD32(HERO + 8)) < 200) return 0;       /* not into him */
-    q.on = 1; q.vx = cosf(q.yaw) * D / T; q.vz = sinf(q.yaw) * D / T; q.y = q.top + 0.55f * q.size; q.phase = among(0, 6); q.flat = rnd() < 0.35f; q.spin = q.flat ? (rnd() < 0.5f ? -1 : 1) * among(1.3f, 1.9f) / T : among(-0.5f, 0.5f) / T; if (!same) { q.left = rnd() < 0.30f ? 1 + (rnd() < 0.25f) : 0; } leap[i] = q; fish_gone(q.who);
+    q.on = 1; q.vx = cosf(q.yaw) * D / T; q.vz = sinf(q.yaw) * D / T; q.y = q.top + 0.55f * q.size; q.phase = among(0, 6); q.flat = rnd() < 0.35f; q.spin = q.flat ? (rnd() < 0.5f ? -1 : 1) * among(1.3f, 1.9f) / T : among(-0.5f, 0.5f) / T; if (!same) { q.left = rnd() < 0.30f ? 1 + (rnd() < 0.25f) : 0; } leap[i] = q; fish_gone(q.who); mirror_tell(MR_LEAP, &q, sizeof q);
     rest[nrest].x = q.x; rest[nrest].z = q.z; rest[nrest].till = (vblank_count + (u32)(60 * among(25, 75) / clampf(AMT(JUMP), 0.25f, 4))) | 1; nrest = (nrest + 1) % RESTS;
     if (getenv("HMBTN_JUMPLOG")) rt_log("jump: blank %u, kind %d%s, %.0f long, at %.0f %.0f %.0f, %.0f far, %.2f s%s%s\n", vblank_count, q.kind, same ? " again" : "", q.size, q.x, q.top, q.z, D, T, q.flat ? ", flat" : "", seen(q.x, q.top, q.z, 0) ? ", in sight" : ""); if (getenv("HMBTN_JUMPLOG")) { seen(q.x + cosf(q.yaw) * D / 2, q.top - 150, q.z + sinf(q.yaw) * D / 2, 0); rt_log("jump: seen at %.3f %.3f\n", place_[0], place_[1]); }
     return 1;
@@ -181,16 +182,17 @@ static float often(void) {          /* how many a minute there would be among a 
     k = 0.75f + 0.75f * smooth(290, 330, t) * (1 - smooth(480, 570, t)) + 0.75f * smooth(960, 1040, t) * (1 - smooth(1170, 1260, t)) - 0.40f * (1 - smooth(270, 320, t) * (1 - smooth(1200, 1300, t)));
     return k * ((test >= 0 ? test : RD16(SEASON) & 3) == 3 ? 0.25f : 1) * (w == 1 ? 1.15f : 1) * AMT(JUMP);
 }
+void jump_hear(const void *p, u32 n) { int i; for (i = 0; i < LEAPS && leap[i].on; i++) {} if (i == LEAPS || n != sizeof *leap || !port_jump || !port_fish) return; memcpy(&leap[i], p, n); { static const span_t s[] = { { 0, 1 }, { -1, 9999 }, { 0, 9 }, { 0, 1 }, { 0, 1 }, { 0, 1 } }; int left = guard_int(leap[i].left, 0, 3); guard_list(&leap[i], sizeof *leap, 1, s, 6); leap[i].left = left; } fish_gone(leap[i].who); }
 void jump_step(const view_t *v) {
     static u32 last; static int map = -1; static float test = -1, wait; float dt = (vblank_count - last) / 60.0f, t; int i, k; if (vblank_count == last) { eye = *v; return; } last = vblank_count; eye = *v;
     for (i = 0; i < TAKES; i++) if (!heard_[i]) { heard_[i] = make_take(); break; }
     if (test < 0) test = getenv("HMBTN_JUMP") ? (float)atof(getenv("HMBTN_JUMP")) : 0;      /* tests: one in sight every so many seconds */
     if (dt > 1 || map != (int)RD32(AREA_MAP)) { map = (int)RD32(AREA_MAP); for (i = 0; i < LEAPS; i++) if (leap[i].on) fish_land(leap[i].who, leap[i].x, leap[i].z, leap[i].yaw); memset(leap, 0, sizeof leap); memset(more, 0, sizeof more); memset(rest, 0, sizeof rest); memset(ring, 0, sizeof ring); nbit = 0; wait = 0.5f; dice ^= (getenv("HMBTN_SEED") ? (u32)atoi(getenv("HMBTN_SEED")) : vblank_count) * 2654435761u; if (!dice) dice = 1; dt = 0; }
-    if (!port_jump || !port_fish) {}
+    if (!port_jump || !port_fish || mirror_led()) {}        /* led: they leap when they do over there */
     else if (test > 0) { if ((wait -= dt) <= 0) for (k = 0; k < 400; k++) if (begin(1, 0)) { wait = test; break; } }
     else if (RD16(AREA_PLACE) == 1) { if (rnd() < fish_many() * often() * dt / 150) begin(0, 0); }
     else { float b[4]; wings_box(b); t = (b[2] - b[0]) * (b[3] - b[1]) / 1e6f * often() * dt / (RD16(AREA_PLACE) == LAKE ? 360 : 90); while (t > 0) { if (rnd() < t) begin(0, 0); t -= 1; } }      /* so many for a piece of the map; where that is dry, none */
-    for (i = 0; i < LEAPS; i++) if (more[i].on && (more[i].vx -= dt) <= 0) { more[i].on = 0; begin(0, &more[i]); }
+    for (i = 0; i < LEAPS; i++) if (more[i].on && (more[i].vx -= dt) <= 0) { more[i].on = 0; if (!mirror_led()) begin(0, &more[i]); }
     for (i = 0; i < LEAPS; i++) if (leap[i].on) {
         leap_t *q = &leap[i]; float nose, was = q->y; q->vy += PULL * dt; q->x += q->vx * dt; q->y += q->vy * dt; q->z += q->vz * dt; q->phase += dt * 27; q->roll += q->spin * dt * PI * 0.5f; q->bend = 0.55f * sinf(q->phase * 0.37f);
         nose = q->flat ? 0.1f : 0.36f;

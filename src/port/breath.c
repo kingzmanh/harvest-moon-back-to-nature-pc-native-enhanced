@@ -56,15 +56,16 @@ HOOK_FN(80016054, sprite_draw_traced) {
     f_80016054_orig();
 }
 OVL_HOOK(11, 800ca044, player_draw_body) {
+    extern void coop_look(void); u32 from = RD32(RD32(0x8005E3C0u) + 280); s32 at[3] = { (s32)RD32(HERO), (s32)RD32(HERO + 4), (s32)RD32(HERO + 8) }; coop_look();
     int mode = RD16(A0 + 0x3C), lies = mode == 0x2D; if (breath_ready() && mode != 0x2C && mode != 0x54) drawn(1, lies ? &ASLEEP : &PERSON, lies ? 0 : RD16(A0 + 0x38), HERO);
-    o11_800ca044_orig();
+    { extern int coop_self(void); if (!coop_self()) o11_800ca044_orig(); } person_forward(from, RD32(RD32(0x8005E3C0u) + 280), at);
     if (getenv("HMBTN_COOK")) {       /* tests: he cooks: a dish is made of nothing */
         static int part; if (in_play() && vblank_count > 4240 && !part) { part = 1; WR32(0x8006C844u, RD32(0x8006C844u) | 3u << 27); o11_800ffe64(); A0 = 10; A1 = 0; A2 = 2; f_800132f0(); WR32(0x801273DCu, 0x8010289Cu); }
     }
-    if (getenv("HMBTN_ANIMALS") && in_play()) {       /* tests: his animals, all beside him, looking the way that is given */
+    if (getenv("HMBTN_BEASTSBY") && in_play()) {       /* tests: his animals, all beside him, looking the way that is given */
         static const struct { int kind, x, z; } WHAT[6] = { { 0x106, 250, -250 + 700 }, { 0x15F, 900, 300 }, { 0x162, -800, -400 }, { 0x165, 100, -800 }, { 0x15E, 1300, 500 }, { 0x107, -1100, 0 } }; static u32 at[6]; static int put; int i, k;
         if (!put++) for (i = 0; i < 4; i++) { A0 = (u32)WHAT[i].kind; A1 = 1; A2 = 0; if (i == 0) o11_80108cd0(); else if (i == 1) o11_8010b1c4(); else if (i == 2) o11_800de8a4(); else o11_800e047c(); at[i] = V0; if (i == 1) { A0 = V0; o11_8010b67c(); } if (!i && !V0) { u32 a; for (a = 0x80075000u; a < 0x80075ad4u; a += 4) if (RD16(a) == 0x106 || RD16(a) == 0x107) at[0] = a; } rt_log("tests: animal %x at %x\n", WHAT[i].kind, at[i]); }
-        for (i = 0; i < 4; i++) if (at[i]) { for (k = 0; k < 3; k++) WR32(at[i] + 0x38 + k * 4, RD32(HERO + k * 4) + (u32)(k == 0 ? WHAT[i].x : k == 2 ? WHAT[i].z : 0)); WR32(at[i] + 0x2C, RD32(HERO - 4)); WR16(at[i] + 0x30, RD16(HERO - 2)); WR16(at[i] + 0x2E, RD16(HERO - 4)); WR16(at[i] + 0x22, atoi(getenv("HMBTN_ANIMALS"))); }
+        for (i = 0; i < 4; i++) if (at[i]) { for (k = 0; k < 3; k++) WR32(at[i] + 0x38 + k * 4, RD32(HERO + k * 4) + (u32)(k == 0 ? WHAT[i].x : k == 2 ? WHAT[i].z : 0)); WR32(at[i] + 0x2C, RD32(HERO - 4)); WR16(at[i] + 0x30, RD16(HERO - 2)); WR16(at[i] + 0x2E, RD16(HERO - 4)); WR16(at[i] + 0x22, atoi(getenv("HMBTN_BEASTSBY"))); }
     }
 }
 

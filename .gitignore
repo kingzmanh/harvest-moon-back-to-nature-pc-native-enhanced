@@ -11,6 +11,8 @@
 !/assets/
 /assets/*
 !/assets/thunder.wav
+!/assets/player2.hml
+!/assets/player2_scenes.hml
 !/assets/trees/
 /assets/trees/*
 !/assets/trees/places.dat

@@ -528,11 +528,15 @@ static void hero_step(void) {       /* every vertical blank */
 
 /* the game's own step on the farm, number 72, is the same on grass and on snow */
 static int snow_log(void) { static int on = -1; if (on < 0) on = getenv("HMBTN_SNOWLOG") != 0; return on; }
+extern int games_quiet;
 void f_8001fabc_orig(void);
 HOOK_FN(8001fabc, sound_play) {
+    { extern int port_first; extern int fest_same(void); if (games_quiet || (!port_first && fest_same())) { V0 = ~0u; return; } }        /* two games on one computer: a scene both see is heard once */
+    { static int say = -1; if (say < 0) say = getenv("HMBTN_PLAYLOG") != 0; if (say) rt_log("sound: %d called from %08x, blank %u\n", (s16)A0, RA, vblank_count); }
     if (snow_log()) rt_log("sound: %d, he does %x\n", (s16)A0, RD32(HERO + 108));
     if ((s16)A0 == 0x48 && soft((float)(s32)RD32(HERO + 256), (float)(s32)RD32(HERO + 264))) { hero.wants = 1; V0 = 0; return; }
     if ((s16)A0 == 0x48 && steps_sound()) { V0 = 0; return; }
+    if (!hear_game((s16)A0, RA)) { V0 = 0; return; }
     f_8001fabc_orig();
 }
 /* its footprints: ten small pictures that follow the player */
@@ -686,7 +690,7 @@ void snow_fall(const view_t *v) {
 /* Snow is pressed together: hundreds of crystals break, first under the heel, then under the toes. */
 #define KINDS 6
 #define LONG 17640
-static float *crisp[KINDS], *shuffle[KINDS]; static struct { const float *w; int at; float vol; } foot[4];
+static float *crisp[KINDS], *shuffle[KINDS]; static struct { const float *w; int at; float vol; } foot[8];
 static u32 seed = 77; static float chance(void) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.0f; }
 static void make_steps(void) {
     int n, i, k;
@@ -726,17 +730,19 @@ static void make_shuffles(void) {
         SDL_MemoryBarrierRelease(); shuffle[n] = w;
     }
 }
-static void crunch(float run, int sandy) {
+static void step_(int run, int sandy, float loud) {
     static int last; int i, best = 0, n; float **set = sandy ? shuffle : crisp;
     if (sandy ? !shuffle[KINDS - 1] : !crisp[KINDS - 1]) { if (sandy) make_shuffles(); else make_steps(); }
     do n = (int)(chance() * (KINDS - 0.01f)); while (n == last);
     last = n;
-    for (i = 0; i < 4; i++) { if (!foot[i].w) { best = i; break; } if (foot[i].at > foot[best].at) best = i; }
-    foot[best].w = set[n]; foot[best].at = 0; foot[best].vol = (0.80f + 0.30f * chance()) * (run > 30 ? 1.2f : 1) * (sandy ? 1900 : 3000);
+    for (i = 0; i < 8; i++) { if (!foot[i].w) { best = i; break; } if (foot[i].at > foot[best].at) best = i; }
+    foot[best].at = 0; foot[best].vol = loud * (0.80f + 0.30f * chance()) * (run ? 1.2f : 1) * (sandy ? 1900 : 3000); foot[best].w = set[n];
 }
+static void crunch(float run, int sandy) { hear_crunch(sandy, run > 30); step_(run > 30, sandy, 1); }
+void snow_his(int sandy, int run) { step_(run, sandy, 0.8f); }      /* the other player */
 void snow_sound(s16 *pcm, int frames) {
     int i, k; hero_step();
-    for (k = 0; k < 4; k++) if (foot[k].w) for (i = 0; i < frames; i++) {
+    for (k = 0; k < 8; k++) if (foot[k].w) for (i = 0; i < frames; i++) {
         int c, s; if (foot[k].at >= LONG) { foot[k].w = 0; break; }
         s = (int)(foot[k].w[foot[k].at++] * foot[k].vol);
         for (c = 0; c < 2; c++) { int q = pcm[i * 2 + c] + s; pcm[i * 2 + c] = (s16)(q > 32767 ? 32767 : q < -32768 ? -32768 : q); }

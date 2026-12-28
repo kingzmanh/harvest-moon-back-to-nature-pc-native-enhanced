@@ -48,7 +48,7 @@ void glr_mark(u32 from, u32 to, int kind) { if (nmark_next < 8 && to > from) { m
 static int frame_w, frame_h;
 
 typedef struct { float x, y, z, w, u, v; u8 c[4]; u8 lim[4]; u32 tex, clut, win; } gv_t;
-enum { TX_TEXTURED = 1 << 7, TX_RAW = 1 << 8, TX_SEMI = 1 << 9, TX_FILT = 1 << 12, TX_MSET = 1 << 13, TX_COPY = 1 << 14, TX_AREA = 1 << 15 };
+enum { TX_TEXTURED = 1 << 7, TX_RAW = 1 << 8, TX_SEMI = 1 << 9, TX_FILT = 1 << 12, TX_MSET = 1 << 13, TX_COPY = 1 << 14, TX_AREA = 1 << 15, TX_PERSON = 1 << 17 };
 typedef struct { int first, count, x1, y1, x2, y2; int sub, zwrite, shown, sides; } batch_t;
 static gv_t *q; static int qn, qcap;
 static batch_t *bq; static int bn, bcap;
@@ -80,11 +80,11 @@ static const char *FS =
 "layout(location=0, index=0) out vec4 o_col; layout(location=0, index=1) out vec4 o_keep;\n"
 "layout(binding=0) uniform usampler2D vram; layout(binding=1) uniform sampler2D front;\n"
 "uniform int u_pass;\n"                                  /* 0 all; 1 only what covers; 2 only what mixes; 3 the area's own faces, for their distance */
-"uint word(int x, int y) { return texelFetch(vram, ivec2(x & 1023, y & 511), 0).r; }\n"
+"uint word(int x, int y) { return texelFetch(vram, ivec2(x & 1023, y & 1023), 0).r; }\n"
 "uint texel(int u, int v) {\n"
 "  int mx = int(f_tex.z & 31u) * 8, my = int(f_tex.z >> 5 & 31u) * 8, ox = int(f_tex.z >> 10 & 31u) * 8, oy = int(f_tex.z >> 15 & 31u) * 8;\n"
 "  u &= 255; v &= 255; u = (u & ~mx) | (ox & mx); v = (v & ~my) | (oy & my);\n"
-"  int tx = int(f_tex.x & 15u) * 64, ty = int(f_tex.x >> 4 & 1u) * 256, cx = int(f_tex.y & 1023u), cy = int(f_tex.y >> 10);\n"
+"  int tx = int(f_tex.x & 15u) * 64, ty = int(f_tex.x >> 4 & 1u) * 256 + int(f_tex.x >> 16 & 1u) * 512, cx = int(f_tex.y & 1023u), cy = int(f_tex.y >> 10);\n"
 "  uint dep = f_tex.x >> 5 & 3u;\n"
 "  if (dep == 0u) return word(cx + int(word(tx + (u >> 2), ty + v) >> uint((u & 3) * 4) & 15u), cy);\n"
 "  if (dep == 1u) return word(cx + int(word(tx + (u >> 1), ty + v) >> uint((u & 1) * 8) & 255u), cy);\n"
@@ -94,7 +94,7 @@ static const char *FS =
 "void main() {\n"
 /* The console draws the area's faces one after the other, sorted by their middles. Where that goes wrong a face lies over
  * one that is well in front of it, and as he walks the order changes: pieces of roofs, steps and flower boxes came and went. */
-"  if ((f_tex.x & 32768u) != 0u) { float n = u_pass == 3 ? 0.0 : texelFetch(front, ivec2(gl_FragCoord.xy), 0).r; if (n > 0.0 && 4.0 / gl_FragCoord.z - 4.0 / n > 40.0) discard; } else if (u_pass == 3) discard;\n"
+"  if ((f_tex.x & 32768u) != 0u) { float n = u_pass == 3 ? 0.0 : texelFetch(front, ivec2(gl_FragCoord.xy), 0).r; if (n > 0.0 && 4.0 / gl_FragCoord.z - 4.0 / n > 40.0) discard; } else if (u_pass == 3 && ((f_tex.x & 131072u) == 0u || f_pos.y < float(f_tex.z >> 20))) discard;\n"
 "  vec3 c = floor(f_col.rgb * 255.0 + 0.01); bool semi = (f_tex.x & 512u) != 0u; float stp = 0.0;\n"
 "  if ((f_tex.x & 16384u) != 0u) {\n"
 "    uint t = word(int(floor(f_pos.x)), int(floor(f_pos.y)));\n"
@@ -118,7 +118,8 @@ static const char *FS =
 "  if ((f_tex.x & 8192u) != 0u) stp = 1.0;\n"
 "  uint m = f_tex.x >> 10 & 3u; float f = 1.0, k = 0.0;\n"
 "  if (semi) { f = m == 0u ? 0.5 : m == 3u ? 0.25 : 1.0; k = m == 0u ? 0.5 : 1.0; }\n"
-"  o_col = vec4(c * f, stp); o_keep = vec4(k, k, k, 0.0);\n"
+"  float a = 1.0 - float(f_tex.x >> 18 & 63u) / 63.0; k = 1.0 - (1.0 - k) * a;\n"
+"  o_col = vec4(c * f * a, stp); o_keep = vec4(k, k, k, 0.0);\n"
 "}\n";
 
 GLuint glr_program(const char *vs, const char *fs, const char *what) {
@@ -213,7 +214,7 @@ int glr_init(void *window) {
     prog = glr_program(VS, FS, "picture");
     if (!prog) { SDL_GL_DeleteContext(ctx); return 0; }
     u_pass = gl.GetUniformLocation(prog, "u_pass"); u_view = gl.GetUniformLocation(prog, "u_view");
-    vtex = make_tex(GL_R16UI, 1024, 512);
+    vtex = make_tex(GL_R16UI, 1024, 1024);
     gl.ClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);      /* depth: GLR_NEAR / distance, the nearest is 1 */
     glr_margin = margin_wanted(); glr_want_scale = gpu_scale;
     if (!make_targets()) { rt_log("OpenGL: no frame buffer\n"); SDL_GL_DeleteContext(ctx); return 0; }
@@ -313,6 +314,34 @@ float glr_shadow[GLR_SHADOWS][4], glr_shadow_away[GLR_SHADOWS], glr_shadow_size[
 GLuint glr_depth(void) { return dep_tex; }
 GLuint glr_vram(void) { sync_vram(&up_dirty); return vtex; }
 int glr_list_index = -1;    /* the main list's entry being drawn, -1 in the other lists */
+/* A person is one flat picture, and the console sorts it by his feet. What he holds down in front of him (a hammer on the
+ * ground) hangs below them, and the square of ground there, nearer by its middle, was painted over it: a notch. The packets
+ * from..to are such a picture; below the line of his feet it now lies on the ground that is seen there (1 / distance =
+ * a + b * line), and no ground behind that is painted over it. */
+typedef struct { u32 from, to; float a, b, feet; } fwd_t;
+static fwd_t fwd[8], fwd_next[8]; static int nfwd, nfwd_next;
+void glr_forward(u32 from, u32 to, float a, float b, float feet) { static int off = -1; if (off < 0) off = getenv("HMBTN_NOFORWARD") != 0; if (!off && nfwd_next < 8 && to > from) fwd_next[nfwd_next++] = (fwd_t){ from & 0xFFFFFF, to & 0xFFFFFF, a, b, feet }; }
+/* who walks out of the area fades on the way (coop.c): how much of the packets from..to is gone, 0 nothing, 63 all */
+typedef struct { u32 from, to; int gone; } fade_t;
+static fade_t fade[4], fade_next[4]; static int nfade, nfade_next;
+void glr_fade(u32 from, u32 to, int gone) { if (nfade_next < 4 && to > from) fade_next[nfade_next++] = (fade_t){ from & 0xFFFFFF, to & 0xFFFFFF, gone < 0 ? 0 : gone > 63 ? 63 : gone }; }
+int glr_faded(void) { int i; u32 at = gpu_src & 0xFFFFFF; if (glr_list_index >= 1) for (i = 0; i < nfade; i++) if (at >= fade[i].from && at < fade[i].to) return fade[i].gone; return 0; }
+static float forward(float z, float y, int *feet) {
+    int i; u32 at = gpu_src & 0xFFFFFF;
+    for (i = 0; i < nfwd; i++) if (at >= fwd[i].from && at < fwd[i].to) { float g = GLR_NEAR * 1.006f * (fwd[i].a + fwd[i].b * (y - gpu.ofs_y)); *feet = (int)fwd[i].feet + gpu.ofs_y; return g > z && g < 1.3f * z ? g : z; }
+    return z;
+}
+/* only what is below his feet comes forward: a triangle that goes across that line is cut there, else his head comes along and covers what he carries */
+static int cut_at(const glr_vtx_t *v, float line, glr_vtx_t (*out)[3]) {
+    int k, n = 0, m = 0, i; glr_vtx_t up[4], low[4];
+    for (k = 0; k < 3; k++) {
+        const glr_vtx_t *a = &v[k], *b = &v[(k + 1) % 3]; if (a->y <= line) up[n++] = *a; if (a->y >= line) low[m++] = *a;
+        if ((a->y < line && b->y > line) || (a->y > line && b->y < line)) { float f = (line - a->y) / (b->y - a->y); glr_vtx_t c = *a; c.x += (b->x - a->x) * f; c.y = line; c.u += (b->u - a->u) * f; c.v += (b->v - a->v) * f; if (n < 4) up[n++] = c; if (m < 4) low[m++] = c; }
+    }
+    k = 0; for (i = 2; i < n; i++, k++) { out[k][0] = up[0]; out[k][1] = up[i - 1]; out[k][2] = up[i]; }
+    for (i = 2; i < m; i++, k++) { out[k][0] = low[0]; out[k][1] = low[i - 1]; out[k][2] = low[i]; }
+    return k;
+}
 static float list_depth(void) {     /* a list entry holds what is 16 units deep */
     return glr_list_index < 1 ? 1.0f : GLR_NEAR / (glr_list_index * 16.0f + 8.0f);
 }
@@ -345,9 +374,9 @@ void glr_triangle(const glr_vtx_t *v, const glr_prim_t *p, int filt) {
     glr_vtx_t wider[3]; static int hair = -1; if (hair < 0) hair = getenv("HMBTN_HAIR") == 0;      /* tests: as it was */
     if (p->area == 2 && hair && glr_list_index >= 0 && !p->semi && v[0].z > 0 && v[1].z > 0 && v[2].z > 0) { widen(wider, v); v = wider; }
     int k, exact = v[0].z > 0 && v[1].z > 0 && v[2].z > 0, sub = p->semi && p->semi_mode == 2;
-    u32 tex = (p->area == 1 && exact ? TX_AREA : 0) | (p->tpx / 64) | (p->tpy / 256) << 4 | p->depth << 5 | (p->textured ? TX_TEXTURED : 0) | (p->raw ? TX_RAW : 0)
+    u32 tex = (p->area == 1 && exact ? TX_AREA : 0) | (p->tpx / 64) | (p->tpy / 256 & 1) << 4 | (p->tpy >= 512) << 16 | p->depth << 5 | (p->textured ? TX_TEXTURED : 0) | (p->raw ? TX_RAW : 0)
         | (p->semi ? TX_SEMI : 0) | p->semi_mode << 10 | (filt ? TX_FILT : 0) | (gpu.mask_set ? TX_MSET : 0);
-    float z = list_depth();
+    float z = list_depth(); int gone = nfade ? glr_faded() : 0; tex |= (u32)gone << 18;
     if (glr_list_index >= 0 && water_hides(p)) return;
     if (glr_list_index >= 0 && (weeds_held(v, p) || stones_held(v, p) || apples_held(v, p) || wild_held(v, p) || catch_held(v, p) || cat_held(v, p))) {
         glr_held_last = vblank_count;
@@ -357,7 +386,7 @@ void glr_triangle(const glr_vtx_t *v, const glr_prim_t *p, int filt) {
         return;
     }
     if (glr_list_index >= 0) dish_see(v, p);
-    int shown = shown_area(gpu.clip_x1, gpu.clip_x2 + 1, gpu.clip_y2 + 1), sides = 0, cover = 0, i; float move = 0;
+    int shown = shown_area(gpu.clip_x1, gpu.clip_x2 + 1, gpu.clip_y2 + 1), sides = 0, cover = 0, feet = 0, i; float move = 0;
     gv_t *o;
     if (shown && wide_now && glr_margin && gpu.clip_x1 == 0 && gpu.clip_x2 == SHOWN_W - 1) {
         /* the scene goes on at the sides, and so does what covers the whole picture (tints, fades); windows and signs stay in the middle */
@@ -373,16 +402,25 @@ void glr_triangle(const glr_vtx_t *v, const glr_prim_t *p, int filt) {
             sync_vram(&draw_dirty);
         }
     }
-    o = add(3, gpu.clip_x1, gpu.clip_y1, gpu.clip_x2 + 1, gpu.clip_y2 + 1, sub, glr_list_index >= 0 && !p->semi, shown, sides);
-    for (k = 0; k < 3; k++, o++) {
-        o->x = v[k].x + move; o->y = v[k].y;
-        if (cover) o->x = o->x <= 0 ? (float)-glr_margin : o->x >= SHOWN_W ? (float)(SHOWN_W + glr_margin) : o->x;
-        if (exact) { o->z = GLR_NEAR; o->w = v[k].z; } else { o->z = z; o->w = 1; }
-        o->u = v[k].u; o->v = v[k].v;
-        o->c[0] = (u8)v[k].r; o->c[1] = (u8)v[k].g; o->c[2] = (u8)v[k].b; o->c[3] = 255;
-        o->lim[0] = (u8)p->umin; o->lim[1] = (u8)p->vmin; o->lim[2] = (u8)p->umax; o->lim[3] = (u8)p->vmax;
-        o->tex = tex; o->clut = p->clutx | p->cluty << 10;
-        o->win = gpu.tw_mask_x | gpu.tw_mask_y << 5 | gpu.tw_off_x << 10 | gpu.tw_off_y << 15;
+    glr_vtx_t piece[4][3]; int npiece = 1, j, below = 1; memcpy(piece[0], v, sizeof piece[0]);
+    if (nfwd && !exact && glr_list_index >= 1 && p->textured && !p->semi) {
+        forward(z, v[0].y, &feet);
+        if (feet > 0) { float top = fminf(fminf(v[0].y, v[1].y), v[2].y), low = fmaxf(fmaxf(v[0].y, v[1].y), v[2].y); if (top < feet && low > feet) npiece = cut_at(v, (float)feet, piece); }
+    }
+    for (j = 0; j < npiece; j++) {
+        const glr_vtx_t *w = piece[j]; if (feet > 0) below = fmaxf(fmaxf(w[0].y, w[1].y), w[2].y) > feet + 0.01f;
+        o = add(3, gpu.clip_x1, gpu.clip_y1, gpu.clip_x2 + 1, gpu.clip_y2 + 1, sub, glr_list_index >= 0 && !p->semi && gone < 32, shown, sides);
+        for (k = 0; k < 3; k++, o++) {
+            o->x = w[k].x + move; o->y = w[k].y;
+            if (cover) o->x = o->x <= 0 ? (float)-glr_margin : o->x >= SHOWN_W ? (float)(SHOWN_W + glr_margin) : o->x;
+            if (exact) { o->z = GLR_NEAR; o->w = w[k].z; } else { o->z = glr_list_index >= 1 && p->textured && below ? forward(z, w[k].y, &feet) : z; o->w = 1; }
+            o->u = w[k].u; o->v = w[k].v;
+            o->c[0] = (u8)w[k].r; o->c[1] = (u8)w[k].g; o->c[2] = (u8)w[k].b; o->c[3] = 255;
+            o->lim[0] = (u8)p->umin; o->lim[1] = (u8)p->vmin; o->lim[2] = (u8)p->umax; o->lim[3] = (u8)p->vmax;
+            o->tex = tex; o->clut = p->clutx | p->cluty << 10;
+            o->win = gpu.tw_mask_x | gpu.tw_mask_y << 5 | gpu.tw_off_x << 10 | gpu.tw_off_y << 15;
+            if (feet > 0 && feet < 4096) { o->tex |= TX_PERSON; o->win |= (u32)feet << 20; }
+        }
     }
     grow(&draw_dirty, gpu.clip_x1, gpu.clip_y1, gpu.clip_x2 + 1, gpu.clip_y2 + 1);
     /* the oval shadows under people and animals: a whole texture page, mixed half and half */
@@ -417,6 +455,9 @@ void glr_upload(int x, int y, int w, int h) {
     }
     glr_flush();
 }
+
+/* something of our own in the lower half (gpu.c): only the texture changes */
+void glr_own(int x, int y, int w, int h) { glr_flush(); grow(&up_dirty, x, y, x + w, y + h); }
 
 void glr_fill(int x, int y, int w, int h, int r, int g, int b, int a) {
     if (w >= SHOWN_W && y < SHOWN_H && water_sea()) r = g = b = 0;        /* the sea's own blue behind the old sheet would shine through ours */
@@ -468,7 +509,7 @@ void glr_frame_begin(void) {
         glr_upload(0, 0, 1024, 512);
     }
     wide_now = glr_scene_seen; glr_scene_seen = 0;
-    memcpy(mark, mark_next, sizeof mark); nmark = nmark_next; nmark_next = 0;
+    memcpy(mark, mark_next, sizeof mark); nmark = nmark_next; nmark_next = 0; memcpy(fwd, fwd_next, sizeof fwd); nfwd = nfwd_next; nfwd_next = 0; memcpy(fade, fade_next, sizeof fade); nfade = nfade_next; nfade_next = 0;
     if (glr_margin && shown_area(gpu.clip_x1, gpu.clip_x2 + 1, gpu.clip_y2 + 1)) {
         target(1); gl.Enable(GL_SCISSOR_TEST);
         gl.Scissor(0, gpu.clip_y1 * S, glr_margin * S, (gpu.clip_y2 + 1 - gpu.clip_y1) * S); gl.ClearBufferfv(GL_COLOR, 0, black);

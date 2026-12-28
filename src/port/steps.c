@@ -192,23 +192,28 @@ static void make_all(void) { static int begun; SDL_Thread *t; if (begun) return;
 
 /* how loud each one is beside the others */
 static const float loud[MADE] = { 0, 0.66f, 0.80f, 0.72f, 1.25f, 0.95f, 1.05f, 0.90f, 0.62f, 0.75f, 0.95f };
-static struct { const float *w; int at; float left, right, room; } foot[4];
+static struct { const float *w; int at; float left, right, room; } foot[8];
 static u32 dice = 99; static float roll(void) { dice = dice * 1664525u + 1013904223u; return (dice >> 8) / 16777216.0f; }
 static float volume(void) { static float v = -1; if (v < 0) v = getenv("HMBTN_STEPVOL") ? (float)atof(getenv("HMBTN_STEPVOL")) : 1; return v; }      /* tests */
 static struct { u32 asked, heard, moved; float x, z, dx, dz, gone; int left, pose, side, was[MADE]; } hero;
+static void sound_foot(int kind, int run, float mine_);
 static int tread(void) {        /* one foot comes down: 1 if there is a sound of ours for it */
-    int kind, n, i, best = 0; u32 gap = vblank_count - hero.heard; float x = (float)(s32)RD32(HERO), y = (float)(s32)RD32(HERO + 4), z = (float)(s32)RD32(HERO + 8), v, half;
+    int kind; u32 gap = vblank_count - hero.heard; float x = (float)(s32)RD32(HERO), y = (float)(s32)RD32(HERO + 4), z = (float)(s32)RD32(HERO + 8);
     Uint64 t0 = SDL_GetPerformanceCounter(); kind = steps_ground(x, y, z, 0); t0 = SDL_GetPerformanceCounter() - t0;
     { static int on = -1; if (on < 0) on = getenv("HMBTN_STEPLOG") != 0; if (on) rt_log("step: blank %u at %.0f %.0f %.0f, %u after the last, picture %d of him, kind %d, %.2f ms\n", vblank_count, x, y, z, gap, hero.pose, kind, t0 * 1000.0 / SDL_GetPerformanceFrequency()); }
     if (kind == NONE) return 0;
-    hero.heard = vblank_count;
-    do n = (int)(roll() * (KINDS - 0.01f)); while (n == hero.was[kind]);
-    hero.was[kind] = n; hero.side ^= 1;
-    for (i = 0; i < 4; i++) { if (!foot[i].w) { best = i; break; } if (foot[i].at > foot[best].at) best = i; }
-    v = 5200 * volume() * loud[kind] * (0.82f + 0.28f * roll()) * (gap < 20 ? 1.18f : 1); half = hero.side ? 0.06f : -0.06f; i = (int)RD32(AREA_MAP);
-    foot[best].left = v * (1 + half); foot[best].right = v * (1 - half); foot[best].at = 0; foot[best].room = i == 220 || i == 244 ? 0.34f : i >= 216 && (i < 221 || i > 233) ? 0.22f : (i & ~3) == 196 ? 0.24f : 0; foot[best].w = take[kind][n];
+    hero.heard = vblank_count; hear_step(kind, gap < 20); sound_foot(kind, gap < 20, 1);
     return 1;
 }
+static void sound_foot(int kind, int run, float mine_) {
+    int n, i, best = 0; float v, half;
+    do n = (int)(roll() * (KINDS - 0.01f)); while (n == hero.was[kind]);
+    hero.was[kind] = n; hero.side ^= 1;
+    for (i = 0; i < 8; i++) { if (!foot[i].w) { best = i; break; } if (foot[i].at > foot[best].at) best = i; }
+    v = mine_ * 5200 * volume() * loud[kind] * (0.82f + 0.28f * roll()) * (run ? 1.18f : 1); half = hero.side ? 0.06f : -0.06f; i = (int)RD32(AREA_MAP);
+    foot[best].left = v * (1 + half); foot[best].right = v * (1 - half); foot[best].at = 0; foot[best].room = i == 220 || i == 244 ? 0.34f : i >= 216 && (i < 221 || i > 233) ? 0.22f : (i & ~3) == 196 ? 0.24f : 0; foot[best].w = take[kind][n];
+}
+int steps_his(int kind, int run) { if (!port_steps || kind <= NONE || kind >= MADE || !SDL_AtomicGet(&made)) return 0; sound_foot(kind, run, 0.8f); return 1; }        /* the other player's foot */
 /* The game plays its one step every 28 blanks or so while he goes, whatever his feet do. 1: ours are heard instead. */
 int steps_sound(void) {
     if (!port_steps || !nareas || !SDL_AtomicGet(&made) || (RD32(0x80071A00u + 108) & 0x100)) return 0;        /* he rides: those are not his feet */
@@ -223,7 +228,7 @@ static void gait(void) {
 }
 void steps_mix(s16 *pcm, int frames) {
     static const int back[4] = { 1870, 3050, 4730, 7410 }; static const float weak[4] = { 0.62f, 0.45f, 0.30f, 0.18f }; int i, j, k; float master = spu_master(); gait();       /* bare walls give it back */
-    for (k = 0; k < 4; k++) if (foot[k].w) for (i = 0; i < frames; i++) {
+    for (k = 0; k < 8; k++) if (foot[k].w) for (i = 0; i < frames; i++) {
         int a = foot[k].at++, l, r; float s = a < LONG ? foot[k].w[a] : 0; if (a >= (foot[k].room > 0 ? LONG + 7410 : LONG)) { foot[k].w = 0; break; }
         if (foot[k].room > 0) for (j = 0; j < 4; j++) if (a >= back[j] && a - back[j] < LONG) s += foot[k].room * weak[j] * foot[k].w[a - back[j]];
         s *= master; l = pcm[i * 2] + (int)(s * foot[k].left); r = pcm[i * 2 + 1] + (int)(s * foot[k].right);

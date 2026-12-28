@@ -119,6 +119,7 @@ int soil_ready(void) { return takes() && in_play() && (glasshouse() || on_farm()
 /* the game goes on to think that the square is painted; only the ground is bare */
 OVL_HOOK(11, 800d759c, field_cell_retexture)      { if ((s16)A2 >= 1 && (s16)A2 <= 4 && takes()) A2 = 0; o11_800d759c_orig(); }
 OVL_HOOK(11, 8011e1e8, greenhouse_retexture_quad) { if ((s16)A2 >= 1 && (s16)A2 <= 4 && takes()) A2 = 0; o11_8011e1e8_orig(); }
+void soil_again(void) { cpu_t keep = cpu; if (glasshouse()) o11_8011e45c(); else if (on_farm()) o11_800d78d0(); cpu = keep; }
 void soil_tick(void) {              /* it was switched on or off: paint them all again */
     static int was = -1; int now = gpu_gl && port_soil; cpu_t keep;
     { static int flip = -1; if (flip < 0) flip = getenv("HMBTN_SOILFLIP") ? atoi(getenv("HMBTN_SOILFLIP")) : 0; if (flip && vblank_count / 200 % 2 == 1 != (port_soil == 0) && vblank_count > (u32)flip) { port_soil = !port_soil; now = gpu_gl && port_soil; } }      /* tests: off and on every 200 blanks */

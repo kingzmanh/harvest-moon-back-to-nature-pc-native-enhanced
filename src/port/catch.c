@@ -196,6 +196,7 @@ int catch_tint(u32 packet, int r, int g, int b, int dimmed) {
 /* ------------------------------------------------------------ the line and the water */
 #define FLOAT_AT 0x8012DB78u        /* where the float came down: x, y, z, 16 bits each */
 #define SPLASHED 0x80128C80u        /* the game's own little splash, a moving picture */
+float catch_big(int code) { int k; if (code == 0x186) return 0.8f; for (k = 0; k < KINDS; k++) if (kind[k].code == code) return kind[k].big; return 0.75f; }
 static int ours;                     /* the last thing that came down on water: we drew it */
 enum { WAITS, HOOKED, EMPTY, CAUGHT };
 void o11_800cc4e0_orig(void); void o11_8011ffa8_orig(void); void o11_80120850_orig(void); void f_80015c50_orig(void);
@@ -216,12 +217,12 @@ OVL_HOOK(11, 8011ffa8, fishing_player_frame) {
         if (++n > 45 && RD32(wait) > 1) WR32(wait, 1);
         for (i = 0; i < 4; i++) { WR16(0x80120000u + first[i] + 2, 100); WR16(0x80120000u + first[i] + 4, (u32)strtoul(getenv("HMBTN_BITE"), 0, 16)); }
     }
-    o11_8011ffa8_orig(); now = RD16(him + 60); if (was != now && getenv("HMBTN_JUMPLOG")) rt_log("cast: blank %u, state %d to %d\n", vblank_count, was, now);
+    o11_8011ffa8_orig(); now = RD16(him + 60); { extern int test_letgo; static int from = -1, t; if (from < 0) from = getenv("HMBTN_AUTOCATCH") ? atoi(getenv("HMBTN_AUTOCATCH")) : 0; t = now == 1 ? t + 1 : 0; if (from && t > 4 && (int)vblank_count >= from) test_letgo = 1; } if (was != now && getenv("HMBTN_JUMPLOG")) rt_log("cast: blank %u, state %d to %d\n", vblank_count, was, now);
     if (!port_cast || was == now || !jump_ready() || !((was == HOOKED && now == CAUGHT) || (was == WAITS && now == EMPTY))) return;
     jump_hit((float)(s16)RD16(FLOAT_AT), (float)(s16)RD16(FLOAT_AT + 2), (float)(s16)RD16(FLOAT_AT + 4), now == CAUGHT ? 0.85f : 0.35f, 0);
 }
 OVL_HOOK(11, 80120850, fishing_draw_marker) {      /* thirty times a second while it is in the water; A0: something pulls at it */
-    int pulls = A0 != 0; static int n;
+    int pulls = A0 != 0; static int n; { extern int link_role; extern void coop_line(int); if (link_role) coop_line(pulls ? 2 : 1); }
     o11_80120850_orig(); n++;
     if (port_cast && jump_ready()) jump_float((float)(s16)RD16(FLOAT_AT), (float)(s16)RD16(FLOAT_AT + 2), (float)(s16)RD16(FLOAT_AT + 4), pulls, n);
 }

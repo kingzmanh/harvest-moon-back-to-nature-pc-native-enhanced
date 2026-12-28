@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "shed.h"
+#include "mirror.h"
+#include "link.h"
 #include "snow.h"
 #include "wind.h"
 #include "sun.h"
@@ -36,7 +38,7 @@ static bit_t bits[MOST]; static int nbit;
 typedef struct { float a[3], b[3], r, bare, grown, speed; } spot_t;          /* in tree heights from its foot; bare: 1 all snow gone .. 0 white again; grown: how much of the way from a to b is uncovered */
 #define PLACES 20
 typedef struct { u32 map, seen; int dry; spot_t spot[TREES][SPOTS]; int nspot[TREES]; float heap[2000][5]; int nheap; } place_t;     /* what has come down in an area since it last snowed; dry: the days without snow that are already in it */
-static place_t places[PLACES], *here; static int dry; static u32 dawn;        /* dry: days since the last snowfall; dawn: when this day began */
+static void all_white(void); static place_t places[PLACES], *here; static int dry; static u32 dawn;        /* dry: days since the last snowfall; dawn: when this day began */
 static struct { int on, tree, n, gone, spot, more; float a[3], b[3], dir[3], side[2], out[2], len, s, v, low; float off[LUMPS][3], size[LUMPS], seed[LUMPS]; u8 left[LUMPS]; } slab[SLABS];
 static void lay(bit_t *b, const float *f, float sx, float sz, float spin) { if (!b) return; memcpy(b->f, f, 12); b->e[0] = sx; b->e[1] = 0; b->e[2] = sz; b->ang = 0; b->spin = spin; }
 static struct { float vol, l, r, t; } thump[4]; static int turn;
@@ -106,6 +108,30 @@ static int begin(int tree, const float *q, int kind, float much, float towards) 
     { float at[3] = { slab[i].a[0], slab[i].a[1], slab[i].a[2] }; tree_rustle(at, 0.35f + 0.3f * much); }
     return 1;
 }
+/* two games: a slide is told with all that it depends on, so it is the same one there */
+typedef struct { u32 dice; int tree, push, nspot; float much, towards; spot_t spot[SPOTS]; } slide_t; static int push;
+static void push_on(int tree) { int j; for (j = 0; j < SLABS; j++) if (slab[j].on && slab[j].tree == tree && slab[j].s <= 0) slab[j].v = 90; }
+static int begin_told(int tree, const float *q, int kind, float much, float towards) {
+    slide_t t; int fell; if (!mirror_together()) return begin(tree, q, kind, much, towards);
+    memset(&t, 0, sizeof t); t.dice = dice; t.tree = tree; t.push = push; t.nspot = here->nspot[tree]; t.much = much; t.towards = towards; memcpy(t.spot, here->spot[tree], sizeof t.spot);
+    if ((fell = begin(tree, q, kind, much, towards))) mirror_tell(MR_SLIDE, &t, sizeof t); return fell;
+}
+void shed_hear(const void *p, u32 n) {
+    slide_t t; float q[5]; int k; if (n != sizeof t || !here || !port_shed) return; memcpy(&t, p, n); guard_floats(&t.much, 8, 100); guard_floats(t.spot, sizeof t.spot, 1e4f); if (t.tree < 0 || t.tree >= TREES || t.nspot < 0 || t.nspot > SPOTS || (k = tree_info(t.tree, q)) < 0) return;
+    dice = t.dice; here->nspot[t.tree] = t.nspot; memcpy(here->spot[t.tree], t.spot, sizeof t.spot); if (begin(t.tree, q, k, t.much, t.towards) && t.push) push_on(t.tree);
+}
+/* what has come down in the area before he came: {dry, trees, heaps}, each tree {which, how many places} and its places, the heaps */
+static void tell_all(void) {
+    static u8 b[12 + TREES * (8 + SPOTS * sizeof(spot_t)) + sizeof places[0].heap]; u32 at = 12; int i, h[3] = { here->dry, 0, here->nheap };
+    for (i = 0; i < TREES; i++) if (here->nspot[i]) { int w[2] = { i, here->nspot[i] }; memcpy(b + at, w, 8); at += 8; memcpy(b + at, here->spot[i], sizeof(spot_t) * (u32)w[1]); at += (u32)sizeof(spot_t) * (u32)w[1]; h[1]++; }
+    memcpy(b, h, 12); memcpy(b + at, here->heap, sizeof here->heap[0] * (u32)here->nheap); at += (u32)sizeof here->heap[0] * (u32)here->nheap; mirror_tell(MR_SNOW, b, at);
+}
+void shed_hear_all(const void *p_, u32 n) {
+    const u8 *p = p_; int h[3], i, k; u32 at = 12; if (n < 12 || !here || !port_shed || !mirror_led()) return; memcpy(h, p, 12); memset(here->nspot, 0, sizeof here->nspot);
+    for (i = 0; i < h[1]; i++) { int w[2]; if (at + 8 > n) return; memcpy(w, p + at, 8); at += 8; if (w[0] < 0 || w[0] >= TREES || w[1] < 0 || w[1] > SPOTS || at + sizeof(spot_t) * (u32)w[1] > n) return; here->nspot[w[0]] = w[1]; memcpy(here->spot[w[0]], p + at, sizeof(spot_t) * (u32)w[1]); guard_floats(here->spot[w[0]], (u32)sizeof(spot_t) * (u32)w[1], 1e4f); at += (u32)sizeof(spot_t) * (u32)w[1]; }
+    for (i = 0; i < h[2] && at + 20 <= n; i++, at += 20) { float f[5]; memcpy(f, p + at, 20); guard_floats(f, 20, 1e5f); for (k = 0; k < here->nheap && (fabsf(here->heap[k][0] - f[0]) > 2 || fabsf(here->heap[k][1] - f[1]) > 2); k++) {} if (k < here->nheap || k >= 2000) continue; memcpy(here->heap[here->nheap++], f, 20); snow_heap(f[0], f[1], f[2], f[3], f[4]); }
+    here->dry = h[0];
+}
 static void slide(int i, float dt) {
     int k; spot_t *p = &here->spot[slab[i].tree][slab[i].spot]; float hurry = slab[i].s < 24 ? 130 : 900;         /* first it only creeps */
     slab[i].v += hurry * dt; slab[i].s += slab[i].v * dt; p->grown = fmaxf(p->grown, fminf(slab[i].s / slab[i].len, 1));
@@ -174,6 +200,7 @@ static void arrive(u32 map) {          /* what came down here before is still so
 }
 int shed_dry(void) { return dry; }
 u32 shed_dawn(void) { return dawn; }
+void shed_same(int dry_, u32 dawn_) { static int n; if (link_role != 2 || (dry_ == dry && dawn_ == dawn)) { n = 0; return; } if (++n < 90) return; n = 0; if (dry_ != dry) { all_white(); dry = dry_; } dawn = dawn_; if (getenv("HMBTN_SHEDLOG")) rt_log("shed: as at the first player's: %d days without snow\n", dry); }
 static void all_white(void) { int i; for (i = 0; i < PLACES; i++) places[i].map = 0; here = 0; dry = 0; }
 void shed_day(int sky) {       /* a new day; sky: the weather of the one that is over */
     int i; dawn = vblank_count; if (RD16(SEASON) != 3 || RD16(SEASON + 2) == 0 || sky == 2 || sky == 4) all_white(); else { dry++; here = 0; for (i = 0; i < PLACES; i++) places[i].seen = dawn; }
@@ -218,8 +245,9 @@ void shed_step(void) {
     if (test == -2) stop = getenv("HMBTN_SHEDSTOP") ? (u32)atoi(getenv("HMBTN_SHEDSTOP")) : ~0u;
     if (test == -2) test = getenv("HMBTN_SHED") ? atoi(getenv("HMBTN_SHED")) : -1;         /* tests: every tree at that blank, and then every four seconds */
     if (!gpu_gl || !port_shed || !snow_ready() || !tree_ready()) { nbit = 0; map = -1; memset(slab, 0, sizeof slab); if (!snow_ready()) here = 0; return; }
-    if (dt > 1 || map != (int)RD32(AREA_MAP) || now != day || !here) { nbit = 0; memset(slab, 0, sizeof slab); if (map != (int)RD32(AREA_MAP) || now != day || !here) { map = (int)RD32(AREA_MAP); day = now; dice ^= vblank_count * 2654435761u; if (!dice) dice = 1; arrive((u32)map); for (i = 0; i < TREES; i++) wait[i] = among(0.05f, 1.15f); } dt = 0; }
+    if (dt > 1 || map != (int)RD32(AREA_MAP) || now != day || !here) { nbit = 0; memset(slab, 0, sizeof slab); if (map != (int)RD32(AREA_MAP) || now != day || !here) { map = (int)RD32(AREA_MAP); day = now; dice ^= vblank_count * 2654435761u; if (link_both()) dice = ((u32)(map < 24 ? 3 : map) * 7919u ^ now * 2654435761u) | 1; if (!dice) dice = 1; arrive((u32)map);        /* two games: both find the same */ for (i = 0; i < TREES; i++) wait[i] = among(0.05f, 1.15f); } dt = 0; }
     here->seen = vblank_count;
+    { static u32 at_; static int was_; int on = mirror_together(); if (on && !was_) at_ = vblank_count; was_ = on; if (on && !mirror_led() && ((was - at_ < 30 && last - at_ >= 30) || (was - at_ < 150 && last - at_ >= 150))) tell_all(); }
     if (getenv("HMBTN_SHEDKEEP") && was < (u32)atoi(getenv("HMBTN_SHEDKEEP")) && last >= (u32)atoi(getenv("HMBTN_SHEDKEEP"))) { shed_saved((const u8 *)"test", 4); shed_read((const u8 *)"test", 4); shed_start(); return; }      /* tests: kept and read back at that blank */
     if (heaps != snow_heaps) { heaps = snow_heaps; for (i = 0; i < here->nheap; i++) snow_heap(here->heap[i][0], here->heap[i][1], here->heap[i][2], here->heap[i][3], here->heap[i][4]); }
     {   float m = snow_melt(), full = snow_falls() == 2 ? 90 : 210; if (m < 1) for (i = k = 0; i < here->nheap; i++) { here->heap[i][3] *= m; if (here->heap[i][3] > 0.4f) memcpy(here->heap[k++], here->heap[i], sizeof here->heap[0]); if (i == here->nheap - 1) { here->nheap = k; break; } }
@@ -228,12 +256,12 @@ void shed_step(void) {
     {   int hit = 0, ahead = him_at(&hit); float hx = (float)(s32)RD32(HERO), hz = (float)(s32)RD32(HERO + 8);
         if (ahead >= 0) { k = tree_info(ahead, q); if (getenv("HMBTN_SHEDLOG")) rt_log("shed: he %s tree %d, blank %u, %.0f away\n", hit ? "hits" : "pushes", ahead, vblank_count, hypotf(q[0] - hx, q[2] - hz));
             if (k >= 0 && k != 9 && k != 10 && q[3] >= 700 && (getenv("HMBTN_SHEDBUMP") || rnd() < (hit ? 0.80f : 0.40f)) ) {
-                float at[3] = { q[0] + (hx - q[0]) * 0.6f, q[1] - 0.55f * q[3], q[2] + (hz - q[2]) * 0.6f }; float some = left_on(ahead, q, k); int fell; if ((fell = begin(ahead, q, k, hit ? among(0.4f, 0.8f) : among(0.15f, 0.5f), atan2f(hz - q[2], hx - q[0])))) { int j; for (j = 0; j < SLABS; j++) if (slab[j].on && slab[j].tree == ahead && slab[j].s <= 0) slab[j].v = 90; } tree_rustle(at, hit ? 1.0f : 0.5f); if (fell) shower(ahead, q, k, hx, hz, (int)((hit ? 26 : 15) * fminf(1, 0.2f + some))); if (getenv("HMBTN_SHEDLOG")) rt_log("shed: %.0f %% of its snow was left, %s\n", some * 100, fell ? "some falls" : "nothing falls"); } }
+                float at[3] = { q[0] + (hx - q[0]) * 0.6f, q[1] - 0.55f * q[3], q[2] + (hz - q[2]) * 0.6f }; float some = left_on(ahead, q, k); int fell; push = 1; if ((fell = begin_told(ahead, q, k, hit ? among(0.4f, 0.8f) : among(0.15f, 0.5f), atan2f(hz - q[2], hx - q[0])))) { int j; for (j = 0; j < SLABS; j++) if (slab[j].on && slab[j].tree == ahead && slab[j].s <= 0) slab[j].v = 90; } push = 0; tree_rustle(at, hit ? 1.0f : 0.5f); if (fell) shower(ahead, q, k, hx, hz, (int)((hit ? 26 : 15) * fminf(1, 0.2f + some))); if (getenv("HMBTN_SHEDLOG")) rt_log("shed: %.0f %% of its snow was left, %s\n", some * 100, fell ? "some falls" : "nothing falls"); } }
         for (i = 0; i < TREES && (k = tree_info(i, q)) >= 0; i++) {
-            float gust = wind_at(q[0], q[2]); if (k == 9 || k == 10 || q[3] < 700) continue; n++;       /* hedges and vines are too low */
+            float gust = wind_at(q[0], q[2]); if (k == 9 || k == 10 || q[3] < 700) continue; n++; if (mirror_led()) continue;       /* hedges and vines are too low; led: they lose it when they do over there */
             if (test >= 0 && getenv("HMBTN_SHEDSIDE")) { if (hypotf(q[0] - (float)(s32)RD32(HERO), q[2] - (float)(s32)RD32(HERO + 8)) > 1900) continue; }        /* tests: only near him */
             wait[i] -= dt / 110 * AMT(SHED) * (0.55f + 1.9f * smooth(0.6f, 1.7f, gust) + 1.1f * sun);
-            if (test >= 0 ? (int)(was + 90 * i) % 240 > (int)(vblank_count + 90 * i) % 240 && vblank_count > (u32)test && vblank_count < stop : wait[i] <= 0) { wait[i] = among(0.5f, 1.5f); begin(i, q, k, among(0.25f, 1) * (0.7f + 0.3f * smooth(0.6f, 1.5f, gust)), test >= 0 && getenv("HMBTN_SHEDSIDE") ? (float)atof(getenv("HMBTN_SHEDSIDE")) : 10); }        /* tests: on that side */
+            if (test >= 0 ? (int)(was + 90 * i) % 240 > (int)(vblank_count + 90 * i) % 240 && vblank_count > (u32)test && vblank_count < stop : wait[i] <= 0) { wait[i] = among(0.5f, 1.5f); begin_told(i, q, k, among(0.25f, 1) * (0.7f + 0.3f * smooth(0.6f, 1.5f, gust)), test >= 0 && getenv("HMBTN_SHEDSIDE") ? (float)atof(getenv("HMBTN_SHEDSIDE")) : 10); }        /* tests: on that side */
         } }
     for (i = 0; i < SLABS; i++) if (slab[i].on) slide(i, dt);
     {   float hx = (float)(s32)RD32(HERO), hy = (float)(s32)RD32(HERO + 4), hz = (float)(s32)RD32(HERO + 8), wx = wind_dir[0] * wind_strength * 260, wz = wind_dir[1] * wind_strength * 260; int m = nbit;

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "swallows.h"
+#include "mirror.h"
 #include "gulls.h"
 #include "critters.h"
 #include "water.h"
@@ -213,7 +214,7 @@ typedef struct { site_t s; int stage, sitter; float built, grown, gape, near_, w
 typedef struct {
     int state, to, nest, young, leaves, first; float p[3], tgt[3], n[2], size, own, face, want, pitch, roll, open, flap, beat, look, look_to, nod, nod_to, legs, fan, wait, act, burst, speed, vy, rate, h, high, sip, fail, goal[2], path[4][3], t, T;
 } bird_t;
-static nest_t nest[NESTS]; static int nnest; static bird_t bird[BIRDS]; static int nbird, minutes, season, bad, day, wants; static float hero[3], date; static u32 since; static int tick, sips, feeds;
+static nest_t nest[NESTS]; static int nnest; static bird_t bird[BIRDS]; static int nbird, minutes, season, bad, day, wants; static float hero[3], date; static u32 since; static int tick, sips, feeds; static float hero_speed; MIRROR_MEN
 static struct { float x, z; u32 at; } ring_[4]; static int nring;
 static int test_all(void) { static int on = -1; if (on < 0) on = getenv("HMBTN_SWALLOG") != 0; return on; }
 
@@ -482,14 +483,18 @@ static int seen(const view_t *v, const float *p, float pad) {
     return x > v->x1 - pad && x < v->x2 + pad && y > v->y1 - pad && y < v->y2 + pad;
 }
 int swallows_ready(void) { int p = RD16(AREA_PLACE); return gpu_gl && port_swallows && outdoors() && p != 44 && p != 15 && p != 54 && init(); }
-void swallows_step(const view_t *v) {
+static void step(const view_t *v);
+void swallows_step(const view_t *v) { MIRROR(MR_SWALLOWS, since, PIECE(nest), PIECE(nnest), PIECE(bird), PIECE(nbird), PIECE(wants), PIECE(tick), PIECE(ring_), PIECE(nring), PIECE(seed), PIECE(since)); if (mirror_new) {
+        static const span_t b[] = { { 0, 99 }, { 0, 99 }, { -1, NESTS - 1 }, { 0, 1 }, { 0, 1 }, { 0, 1 } }; int i; guard_list(bird, sizeof *bird, BIRDS, b, 6); nnest = guard_int(nnest, 0, NESTS); nbird = guard_int(nbird, 0, BIRDS); nring = guard_int(nring, 0, 4);
+        for (i = 0; i < NESTS; i++) { int s = guard_int(nest[i].stage, 0, 9), w = guard_int(nest[i].sitter, 0, BIRDS), v = nest[i].s.seen; guard_floats(&nest[i], sizeof *nest, 1e6f); nest[i].stage = s; nest[i].sitter = w; nest[i].s.seen = v; } for (i = 0; i < 4; i++) guard_floats(&ring_[i], 8, 1e6f); } step(v); TRACE('s', bird, nbird, state); }
+static void step(const view_t *v) {
     u32 d = vblank_count - since; float p[3]; int k, w = RD16(WEATHER), now; static int was = -1; since = vblank_count;
     look(v); now = wings_land() * 128 + (RD16(SEASON) & 3) * 32 + RD16(DAY) + port_amount[AM_SWALLOWS] * 100000;
     for (k = 0; k < 3; k++) p[k] = (float)(s32)RD32(HERO + k * 4);
     minutes = RD16(HOUR) * 60 + RD16(MINUTE); bad = w != 0; season = RD16(SEASON) & 3; day = RD16(DAY);
     if (fresh || now != was || (d > 120 && hypotf(p[0] - hero[0], p[2] - hero[2]) > 600)) { fresh = 0; was = now; seed = getenv("HMBTN_SEED") ? (u32)atoi(getenv("HMBTN_SEED")) * 2654435761u | 1 : (seed ^ vblank_count * 2654435761u ^ (u32)SDL_GetPerformanceCounter()) | 1; for (k = 0; k < 8; k++) rnd(); memcpy(hero, p, 12); arrive(); d = 1; }
     if (d > 120) d = 1; memcpy(hero, p, 12); ages();
-    for (; d; d--) live();
+    men_in(); for (; d; d--) live(); men_out();
     if (test_all() && vblank_count % 120 < 2) { char t[BIRDS + 1] = ""; float slow = 0; static int looks, sees; int sight = 0; for (k = 0; k < nbird; k++) sight += bird[k].state != AWAY && seen(v, bird[k].p, 0); looks++; sees += sight > 0; for (k = 0; k < nbird; k++) { t[k] = "-h>pCSR"[bird[k].state]; if (bird[k].p[1] > wings_top(bird[k].p[0], bird[k].p[2]) + 5 && bird[k].state == HUNTS) slow++; } rt_log("swallows: %u %d:%02d %s, %d at nests, %d sips, %.0f inside something, %d in sight, some at %d of %d looks\n", vblank_count, minutes / 60, minutes % 60, t, feeds, sips, slow, sight, sees, looks); { static int once; if (once != RD16(DAY) + 1) for (once = RD16(DAY) + 1, k = 0; k < nbird; k++) if (bird[k].state == ON_ROOF) rt_log("  sits at %.0f %.0f %.0f\n", bird[k].p[0], bird[k].p[1], bird[k].p[2]); } }
 }
 void swallows_draw(const view_t *v, int sunny) {

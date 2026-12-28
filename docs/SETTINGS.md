@@ -13,6 +13,8 @@ The game writes your choices into `hmbtn.ini` in its folder. You can also edit t
 - [Animals](#animals)
 - [Details](#details)
 - [Sounds](#sounds)
+- [Co-op](#co-op)
+- [Online](#online)
 
 ## Everything off: the original look
 
@@ -229,5 +231,32 @@ Two more are only in the file: `smooth_textures` (1 softens the original texture
 | Snow falling from the trees | `tree_snow_sound` | Snow that lands is heard | Silent (as delivered) | `tree_snow_volume`, up to 100 %, usually 40 |
 | Splash of the fish that jump | `fish_splash_sound` | The splash is heard | Silent | `fish_splash_volume`, up to 100 %, usually 40 |
 | The cat | `cat_sound` | Meows and purrs | Silent | `cat_volume`, up to 100 %, usually 40 |
+
+## Co-op
+
+| In the window | `hmbtn.ini` | On | Off |
+|---|---|---|---|
+| Play with a second player | `coop` | A second game opens for player 2, on the same farm | One player (as delivered) |
+| The screen | `coop_screen` | 0 left and right, 1 top and bottom, 2 two windows | |
+| Controllers | `coop_controllers` | 0 as they are, 1 swapped | |
+| Sounds of player two's game | `coop_sound` | Player 2's game is heard too, without its music | Silent |
+| What the other one picks up | `coop_news` | A small window says what the other one has found, wherever you are | None |
+| Show both of you on the map | `coop_find` | The game's map (Select) shows where each of you is | The map as in the original |
+| Bump into each other | `coop_bump` | You cannot walk through each other; pushing for a second gets you past | You walk through each other |
+| Give each other things | `coop_give` | Hold a thing, face the other one and press Cross | No giving |
+
+## Online
+
+| In the window | `hmbtn.ini` | On | Off |
+|---|---|---|---|
+| Find each other nearby | `online_nearby` | Farms in your home network, Radmin VPN and the like are found without a code | Only with a code |
+| Ask my router to let the friend in | `online_router` | When you invite, the game asks your router to open a way in, and closes it again afterwards | The router is left alone |
+| Smooth movement of the other player | `online_smooth` | Evens out the other one's steps on an uneven connection | Shown as they arrive |
+| Show the ping | `online_ping` | The ping stands small at the bottom of the picture | None (as delivered) |
+| Connection report | `online_report` | Writes `online_report.txt` beside the game: ping and losses, no addresses and no codes | None |
+
+On a friend's farm the pages Weather and Animals, the wind, the falling leaves, the dandelion seeds and the fish follow the friend's settings; your own come back when you leave.
+
+When you invite or join with a code, the game asks a public server (Cloudflare or Google) for your internet address, so that it can go into the code. The game itself runs directly between the two PCs.
 
 Some things rest on others: without the new snow there are no tracks in it, without the new water no fish. The window says what a switch needs.

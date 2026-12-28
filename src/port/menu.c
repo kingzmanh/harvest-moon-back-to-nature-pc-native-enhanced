@@ -64,6 +64,9 @@
 #include "stones.h"
 #include "fog.h"
 #include "menu.h"
+#include "second.h"
+#include "online.h"
+extern int port_coopnews, port_coopfind, port_coopbump, port_coopgive;
 
 
 #define M_SETTINGS 101
@@ -72,13 +75,13 @@ int platform_full(int change);      /* full screen or not; 1: the other way roun
 static HWND game, win; static HMENU bar;
 
 /* ------------------------------------------------------------ what there is */
-enum { SWITCH, SCALE, FULL, SLIDER_ONLY, CHOICE }; static int always = 1;
+enum { SWITCH, SCALE, FULL, SLIDER_ONLY, CHOICE, ACTION }; static int always = 1;
 typedef struct { const char *text, *hint; int *v; const char *name; int amt; int *need; int kind, usual; const char *const *names; } row_t;      /* usual: 0 and what is on otherwise */
 #define ON(v, name) &v, name, -1, 0, SWITCH, 1
 #define OFF(v, name) &v, name, -1, 0, SWITCH, 0
 #define SLIDE(v, name, k) &v, name, k, 0, SWITCH, 1
 #define NEEDS(v, name, k, n) &v, name, k, &n, SWITCH, 1
-static const char *const COATS[] = { "Orange", "Black, white", "Grey", "Three colours", 0 }, *const SHAPES[] = { "Like the dog", "Smooth 3D", 0 };       /* a CHOICE: one button for each */
+static const char *const COATS[] = { "Orange", "Black, white", "Grey", "Three colours", 0 }, *const SHAPES[] = { "Like the dog", "Smooth 3D", 0 }, *const VIEWS[] = { "Left, right", "Top, bottom", "Two windows", 0 }, *const PADS_[] = { "As they are", "Swapped", 0 };       /* a CHOICE: one button for each */
 static const row_t PICTURE[] = {
     { "Resolution", "F3", 0, "scale", -1, 0, SCALE, 4 },
     { "Widescreen", "F2", ON(port_widescreen, "widescreen") },
@@ -161,6 +164,24 @@ static const row_t PICTURE[] = {
     { "Steam from the stove", "When he cooks", ON(port_steam, "kitchen_steam") },
     { "Steam from hot food", "What he has just cooked", SLIDE(port_dish, "food_steam", AM_FOOD) },
     { "Breath in the cold", "Winter", ON(port_breath, "winter_breath") },
+}, COOP[] = {
+    { "Play with a second player", "On this farm, each with an own bag", &port_coop, "coop", -1, &port_first, SWITCH, 0 },
+    { "The screen", 0, &port_coopview, "coop_screen", -1, &port_first, CHOICE, 0, VIEWS },
+    { "Controllers", "Only one: player two has it, player one the keys", &port_cooppads, "coop_controllers", -1, &port_first, CHOICE, 0, PADS_ },
+    { "Sounds of player two's game", "Its music is off, it would play twice", &port_coopsound, "coop_sound", -1, &port_first, SWITCH, 1 },
+    { "What the other one picks up", "In a small window, wherever you are", ON(port_coopnews, "coop_news") },
+    { "Show both of you on the map", "Press select: the map shows where each of you is", ON(port_coopfind, "coop_find") },
+    { "Bump into each other", "Who keeps pushing for a second gets through", ON(port_coopbump, "coop_bump") },
+    { "Give each other things", "Hold it, face the other one, press cross", ON(port_coopgive, "coop_give") },
+}, ONLINE[] = {         /* an ACTION: what it says and does is in online.c, usual says which one it is */
+#define ACT(name, id) { "", 0, 0, name, -1, 0, ACTION, id }
+    ACT("online_invite", ON_INVITE), ACT("online_code", ON_CODE), ACT("online_reply", ON_REPLY), ACT("online_asks", ON_ASKS),
+    ACT("online_join", ON_JOIN), ACT("online_mine", ON_MINE), ACT("online_near1", ON_NEAR1), ACT("online_near2", ON_NEAR2), ACT("online_near3", ON_NEAR3),
+    { "Find each other nearby", "Same home network, Radmin VPN and the like", ON(port_onlinenear, "online_nearby") },
+    { "Ask my router to let the friend in", "When you invite; it is closed again afterwards", ON(port_onlinerouter, "online_router") },
+    { "Smooth movement of the other player", "When what he does comes at uneven times", ON(port_onlinesmooth, "online_smooth") },
+    { "Show the ping", "Small, at the bottom of the picture", OFF(port_onlineping, "online_ping") },
+    { "Connection report", "online_report.txt beside the game: numbers, no addresses", ON(port_onlinereport, "online_report") },
 }, SOUNDS[] = {
     { "Nature", "Birds, crickets, frogs and the river", SLIDE(port_nature, "nature_sounds", VOL_NATURE) },
     { "Footsteps", "Slider: also in snow and sand", SLIDE(port_steps, "footsteps", VOL_STEPS) },
@@ -173,22 +194,40 @@ static const row_t PICTURE[] = {
     { "The cat", "Meows and purrs", NEEDS(sound_cat, "cat_sound", VOL_CAT, port_cat) },
 };
 #define PAGE(name, list) { name, list, sizeof list / sizeof *list }
-static const struct { const char *name; const row_t *row; int n; } PAGES[] = { PAGE("Picture", PICTURE), PAGE("Plants", PLANTS), PAGE("Weather", WEATHERS), PAGE("Water", WATERS), PAGE("Light", LIGHT), PAGE("Animals", ANIMALS), PAGE("Details", DETAILS), PAGE("Sounds", SOUNDS) };
+static const struct { const char *name; const row_t *row; int n; } PAGES[] = { PAGE("Picture", PICTURE), PAGE("Plants", PLANTS), PAGE("Weather", WEATHERS), PAGE("Water", WATERS), PAGE("Light", LIGHT), PAGE("Animals", ANIMALS), PAGE("Details", DETAILS), PAGE("Sounds", SOUNDS), PAGE("Co-op", COOP), PAGE("Online", ONLINE) };
 #define NPAGE (int)(sizeof PAGES / sizeof *PAGES)
 static int kept[NPAGE][24];         /* what "on" is: 2 for grass = 2 in hmbtn.ini, the wind's percent */
 
-static int is_on(const row_t *r) { return r->kind == FULL ? platform_full(0) : r->kind == SCALE || r->kind == CHOICE ? 1 : *r->v != 0; }
-static int usable(const row_t *r) { return r->kind == FULL || (gpu_gl && (!r->need || *r->need) && (r->kind != SLIDER_ONLY || (r->need == &port_raindrops ? port_wet : port_thaw))); }
+/* what both players must have alike: the weather, the animals and what else moves about by itself. On a friend's farm his count */
+static int alike(int p, const row_t *r) {
+    static const char *const MORE[] = { "falling_leaves", "dandelion_seeds", "wind", "fish", "jumping_fish" }; int i; if (r->kind == ACTION || r->kind == SCALE || r->kind == FULL || r->v == &port_shake) return 0;
+    if (PAGES[p].row == WEATHERS || PAGES[p].row == ANIMALS) return 1; for (i = 0; i < 5; i++) if (!strcmp(r->name, MORE[i])) return 1; return 0;
+}
+static int many(const row_t *r) { int n = 0; while (r->names[n]) n++; return n; }
+static int is_on(const row_t *r) { return r->kind == ACTION ? 1 : r->kind == FULL ? platform_full(0) : r->kind == SCALE || r->kind == CHOICE ? 1 : *r->v != 0; }
+static int page_of(const row_t *r) { int p; for (p = 0; p < NPAGE; p++) if (r >= PAGES[p].row && r < PAGES[p].row + PAGES[p].n) return p; return 0; }
+static int usable(const row_t *r) { if (r->kind == ACTION) { online_row_t o; online_row(r->usual, &o); return o.usable; } if (online_guest() && alike(page_of(r), r)) return 0; if (r->v == &port_coop && online_on()) return 0;
+    return r->kind == FULL || (gpu_gl && (!r->need || *r->need) && (r->kind != SLIDER_ONLY || (r->need == &port_raindrops ? port_wet : port_thaw))); }
 static int *slide_of(int p, int i) { const row_t *r = &PAGES[p].row[i]; return r->amt < 0 ? 0 : r->amt == 1000 ? &kept[p][i] : &port_amount[r->amt]; }
 static int most_of(const row_t *r) { return r->amt == 1000 ? 200 : amount_most(r->amt); }
 static int usual_of(const row_t *r) { return r->amt == 1000 ? 100 : amount_usual(r->amt); }
 static void repaint(void) { if (win) InvalidateRect(win, 0, 0); }
+static int own_v[NPAGE][24][2], own_kept;
+int menu_rules(int *to, int most) { int p, i, n = 0; for (p = 0; p < NPAGE; p++) for (i = 0; i < PAGES[p].n; i++) { const row_t *r = &PAGES[p].row[i]; int *a; if (!alike(p, r) || n + 2 > most) continue; a = slide_of(p, i); to[n++] = *r->v; to[n++] = a && r->amt != 1000 ? *a : 0; } return n; }
+void menu_rules_set(const int *v, int n) {
+    int p, i, k = 0; for (p = 0; p < NPAGE; p++) for (i = 0; i < PAGES[p].n; i++) {
+        const row_t *r = &PAGES[p].row[i]; int *a, x, y; if (!alike(p, r)) continue; a = r->amt == 1000 ? 0 : slide_of(p, i); if (!own_kept) { own_v[p][i][0] = *r->v; own_v[p][i][1] = a ? *a : 0; }
+        if (k + 2 > n) continue; x = v[k++]; y = v[k++]; *r->v = x < 0 ? 0 : r->amt == 1000 ? (x > 200 ? 200 : x) : r->kind == CHOICE ? (x >= many(r) ? 0 : x) : x > 2 ? 2 : x; if (a) *a = y < 0 ? 0 : y > most_of(r) ? most_of(r) : y;
+    } always = 1; own_kept = 1; repaint();
+}
+void menu_rules_back(void) { int p, i; if (!own_kept) return; own_kept = 0; for (p = 0; p < NPAGE; p++) for (i = 0; i < PAGES[p].n; i++) { const row_t *r = &PAGES[p].row[i]; int *a; if (!alike(p, r)) continue; *r->v = own_v[p][i][0]; if (r->amt != 1000 && (a = slide_of(p, i))) *a = own_v[p][i][1]; } repaint(); }
+void menu_again(void) { repaint(); }
 static void set_scale(int s) { if (!gpu_gl) return; glr_want_scale = s; ini_save("scale", s); repaint(); }
-static int many(const row_t *r) { int n = 0; while (r->names[n]) n++; return n; }
 static void pick(const row_t *r, int k) { if (!usable(r) || k < 0 || k >= many(r)) return; *r->v = k; ini_save(r->name, k); repaint(); }
 static void flip(int p, int i) {
     const row_t *r = &PAGES[p].row[i]; if (!usable(r) || r->kind == SLIDER_ONLY) return;
     if (r->kind == CHOICE) { pick(r, (*r->v + 1) % many(r)); return; }
+    if (r->kind == ACTION) { online_press(r->usual, 0); repaint(); return; }
     if (r->kind == FULL) ini_save(r->name, platform_full(1)); else if (r->kind == SCALE) { set_scale(glr_want_scale == 1 ? 2 : glr_want_scale == 2 ? 4 : 1); return; }
     else { *r->v = *r->v ? 0 : kept[p][i] ? kept[p][i] : 1; ini_save(r->name, *r->v); }
     repaint();
@@ -201,7 +240,7 @@ static void slide(int p, int i, int v, int save) {      /* moving the slider of 
 }
 static void page_usual(int p) {
     int i; for (i = 0; i < PAGES[p].n; i++) {
-        const row_t *r = &PAGES[p].row[i]; if (r->kind == FULL || !gpu_gl) continue; if (r->kind == SCALE) { set_scale(r->usual); continue; }
+        const row_t *r = &PAGES[p].row[i]; if (r->kind == FULL || r->kind == ACTION || !gpu_gl || (online_guest() && alike(p, r))) continue; if (r->kind == SCALE) { set_scale(r->usual); continue; }
         if (r->amt == 1000) kept[p][i] = 100; else { if (r->usual) kept[p][i] = r->usual; if (r->amt >= 0 && port_amount[r->amt] != amount_usual(r->amt)) { port_amount[r->amt] = amount_usual(r->amt); ini_save(amount_name(r->amt), port_amount[r->amt]); } }
         if (*r->v != r->usual) { *r->v = r->usual; ini_save(r->name, r->usual); }
     }
@@ -236,6 +275,7 @@ static void text(float x, float y, float w, float h, const char *s, int f, u32 c
 #define X_VALUE  (X_SWITCH - 14 - 48.0f)
 #define W_CHOICE 107
 #define X_CHOICE(n) (X_SWITCH + 45 - (n) * W_CHOICE)
+#define X_ACT(k) (X_SWITCH + 45 - W_CHOICE * ((k) + 1))
 #define SLIDER   176.0f
 #define X_SLIDE  (X_VALUE - 10 - SLIDER)
 static float row_y(int i) { return TOP + i * (float)ROW - scroll; }
@@ -246,11 +286,12 @@ static void draw(void) {
     round_(-2, -2, WIDE + 4, h + 4, 0, C_BACK);
     for (i = 0; i < PAGES[page].n; i++) {
         const row_t *r = &PAGES[page].row[i]; float y = row_y(i), m = y + (ROW - 5) / 2.0f; int on = is_on(r), ok = usable(r), *a = slide_of(page, i); u32 c = !ok ? C_OFF : on ? C_TEXT : C_DIM;
-        if (y > h || y < -ROW) continue;
+        online_row_t o; char *no = 0; if (y > h || y < -ROW) continue; if (r->kind == ACTION) { online_row(r->usual, &o); if ((no = strchr(o.button, '|'))) *no++ = 0; }
         round_(SIDE + 20, y, WIDE - SIDE - 44, ROW - 5, 8, over_row == i && ok ? 0x2E3530 : C_ROW);
         if (keys && at_row == i) { round_(SIDE + 20, y, 3.5f, ROW - 5, 1.7f, C_ON); }
-        { float w = (a ? X_SLIDE : r->kind == CHOICE ? X_CHOICE(many(r)) : X_SWITCH) - SIDE - 48; const char *hint = !card && r->kind != FULL ? "Needs a graphics card with OpenGL 4.5" : r->need && !*r->need ? r->need == &port_sun ? "Needs Sun and shadows" : r->need == &port_water ? "Needs the new water" : r->need == &port_rain ? "Needs the new rain" : r->need == &port_snow ? "Needs the new snow" : r->need == &port_trees ? "Needs the new trees" : r->need == &port_cat ? "Needs the cat" : r->need == &port_thaw ? "Needs the melting snow" : r->need == &port_drops || r->need == &port_raindrops ? "Needs the water drops" : r->need == &port_wet ? "Needs the wet ground" : r->need == &port_indoors ? "Needs Weather seen from indoors" : r->need == &port_mill ? "Needs the Water mill in Water" : r->need == &port_flowers ? "Needs the flowers" : r->need == &port_fish ? "Needs the fish" : r->need == &port_jump ? "Needs Fish that jump" : r->need == &port_catch ? "Needs the new look of the caught fish" : r->need == &port_cathouse ? "Needs the cat in the house" : "Needs Snow that slides from the trees" : r->hint;
-          if (hint) { text(SIDE + 34, y + 2, w, 21, r->text, 0, c, DT_LEFT); text(SIDE + 34, y + 20, w, 20, hint, 1, ok ? C_DIM : C_OFF, DT_LEFT); } else text(SIDE + 34, y, w, ROW - 5, r->text, 0, c, DT_LEFT); }
+        { float w = (a ? X_SLIDE : r->kind == ACTION ? X_ACT(no ? 1 : 0) : r->kind == CHOICE ? X_CHOICE(many(r)) : X_SWITCH) - SIDE - 48; const char *hint = r->kind == ACTION ? (o.hint[0] ? o.hint : 0) : online_guest() && alike(page, r) ? "As on the farm of player one" : r->v == &port_coop && online_on() ? "Not while you play online" : !card && r->kind != FULL ? "Needs a graphics card with OpenGL 4.5" : r->need && !*r->need ? r->need == &port_first ? "In the window of player one" : r->need == &port_sun ? "Needs Sun and shadows" : r->need == &port_water ? "Needs the new water" : r->need == &port_rain ? "Needs the new rain" : r->need == &port_snow ? "Needs the new snow" : r->need == &port_trees ? "Needs the new trees" : r->need == &port_cat ? "Needs the cat" : r->need == &port_thaw ? "Needs the melting snow" : r->need == &port_drops || r->need == &port_raindrops ? "Needs the water drops" : r->need == &port_wet ? "Needs the wet ground" : r->need == &port_indoors ? "Needs Weather seen from indoors" : r->need == &port_mill ? "Needs the Water mill in Water" : r->need == &port_flowers ? "Needs the flowers" : r->need == &port_fish ? "Needs the fish" : r->need == &port_jump ? "Needs Fish that jump" : r->need == &port_catch ? "Needs the new look of the caught fish" : r->need == &port_cathouse ? "Needs the cat in the house" : "Needs Snow that slides from the trees" : r->hint;
+          if (hint) { text(SIDE + 34, y + 2, w, 21, r->kind == ACTION ? o.text : r->text, 0, c, DT_LEFT); text(SIDE + 34, y + 20, w, 20, hint, 1, ok ? C_DIM : C_OFF, DT_LEFT); } else text(SIDE + 34, y, w, ROW - 5, r->kind == ACTION ? o.text : r->text, 0, c, DT_LEFT); }
+        if (r->kind == ACTION) { int k; for (k = no ? 1 : 0; k >= 0; k--) { float x = X_ACT(k); int main_ = ok && k == (no ? 1 : 0); round_(x, m - 14, W_CHOICE - 3, 28, 7, !ok ? 0x323A35 : main_ ? C_ON : C_TRACK); text(x, m - 14, W_CHOICE - 3, 28, no && !k ? no : o.button, 0, main_ ? 0x10240F : ok ? C_TEXT : C_OFF, DT_CENTER); } continue; }        /* two: Let in, No */
         if (r->kind == SCALE) { static const int many[3] = { 1, 2, 4 }; int k; for (k = 0; k < 3; k++) { float x = X_SWITCH + 42 - 174 + k * 59; int me = card && glr_want_scale == many[k]; round_(x, m - 14, 56, 28, 7, me ? C_ON : C_TRACK); sprintf(t, "%dx", many[k]); text(x, m - 14, 56, 28, t, 0, me ? 0x10240F : C_TEXT, DT_CENTER); } continue; }
         if (r->kind == CHOICE) { int k, n = many(r); for (k = 0; k < n; k++) { float x = X_CHOICE(n) + k * W_CHOICE; int me = *r->v == k; round_(x, m - 14, W_CHOICE - 3, 28, 7, !ok ? 0x323A35 : me ? C_ON : C_TRACK); text(x, m - 14, W_CHOICE - 3, 28, r->names[k], 0, me && ok ? 0x10240F : ok ? C_TEXT : me ? C_DIM : C_OFF, DT_CENTER); } continue; }
         if (a) {
@@ -294,6 +335,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if ((i = row_at(x, y)) < 0) return 0;
         at_row = i;
         if (PAGES[page].row[i].kind == SCALE) { int k = (int)floorf((x - (X_SWITCH + 42 - 174)) / 59); if (k >= 0 && k < 3) set_scale(1 << k); return 0; }
+        if (PAGES[page].row[i].kind == ACTION) { online_row_t o; online_row(PAGES[page].row[i].usual, &o); if (x >= X_ACT(strchr(o.button, '|') ? 1 : 0)) { online_press(PAGES[page].row[i].usual, strchr(o.button, '|') && x >= X_ACT(0)); repaint(); } return 0; }
         if (PAGES[page].row[i].kind == CHOICE) { const row_t *r = &PAGES[page].row[i]; if (x >= X_CHOICE(many(r))) pick(r, (int)((x - X_CHOICE(many(r))) / W_CHOICE)); return 0; }
         if (slide_of(page, i) && x > X_SLIDE - 12 && x < X_VALUE + 48) { if (x < X_SLIDE + SLIDER + 10 && usable(&PAGES[page].row[i])) { drag = i; SetCapture(h); to_mouse(x, 0); } return 0; }
         flip(page, i); return 0;
@@ -331,8 +373,11 @@ void menu_settings(void) {          /* F1 and the line on top; again: away with 
     x = (g.left + g.right - w) / 2; y = (g.top + g.bottom - h) / 2; if (x + w > mi.rcWork.right) x = mi.rcWork.right - w; if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h; if (x < mi.rcWork.left) x = mi.rcWork.left; if (y < mi.rcWork.top) y = mi.rcWork.top;
     win = CreateWindowExA(0, "hmbtn_settings", "Video settings", style, x, y, w, h, game, 0, GetModuleHandleA(0), 0); if (!win) { rt_log("settings: no window (%lu)\n", GetLastError()); return; }
     if ((dw = LoadLibraryA("dwmapi.dll"))) { HRESULT (WINAPI *set)(HWND, DWORD, const void *, DWORD) = (void *)GetProcAddress(dw, "DwmSetWindowAttribute"); BOOL dark = 1; if (set) set(win, 20, &dark, sizeof dark); }
+    if (online_asked()) page = NPAGE - 1;        /* somebody waits for an answer */
     if (!port_hidden) ShowWindow(win, SW_SHOW);
 }
+
+int menu_online(void) { return win && page == NPAGE - 1; }
 
 /* ------------------------------------------------------------ the line on top */
 static int find(const char *name, int n, int *p) { int i; for (*p = 0; *p < NPAGE; ++*p) for (i = 0; i < PAGES[*p].n; i++) if ((int)strlen(PAGES[*p].row[i].name) == n && !strncmp(PAGES[*p].row[i].name, name, n)) return i; return -1; }
@@ -359,7 +404,7 @@ void menu_event(const SDL_Event *e) {
  * window; "open" clicks the line on top, "pages" writes a picture of each page, "here" of this one as it is, "list" says how all stands */
 static void click(float x, float y) { LPARAM at = MAKELPARAM(S(x), S(y)); SendMessageA(win, WM_MOUSEMOVE, 0, at); SendMessageA(win, WM_LBUTTONDOWN, MK_LBUTTON, at); SendMessageA(win, WM_LBUTTONUP, 0, at); }
 static void write_page(void) {
-    char f[64]; FILE *o; BITMAPFILEHEADER a = { 0x4D42 }; BITMAPINFOHEADER b = { sizeof b }; RECT r; GetClientRect(win, &r); sheet(r.right, r.bottom); draw(); sprintf(f, "settings_%d.bmp", page); if (!(o = fopen(f, "wb"))) return;
+    char f[64]; FILE *o; BITMAPFILEHEADER a = { 0x4D42 }; BITMAPINFOHEADER b = { sizeof b }; RECT r; GetClientRect(win, &r); sheet(r.right, r.bottom); draw(); if (getenv("HMBTN_NETLOG")) sprintf(f, "settings_%d_%05u.bmp", page, vblank_count); else sprintf(f, "settings_%d.bmp", page); if (!(o = fopen(f, "wb"))) return;
     a.bfOffBits = sizeof a + sizeof b; a.bfSize = a.bfOffBits + bw * bh * 4; b.biWidth = bw; b.biHeight = -bh; b.biPlanes = 1; b.biBitCount = 32; fwrite(&a, sizeof a, 1, o); fwrite(&b, sizeof b, 1, o); fwrite(dots, 4, (size_t)bw * bh, o); fclose(o);
 }
 void menu_test(const char *name, int n) {
@@ -374,6 +419,7 @@ void menu_test(const char *name, int n) {
     if (n == 5 && !strncmp(name, "reset", 5)) { click(WIDE - 60, bh / K - 30); return; }
     if ((i = find(name, eq, &p)) < 0) { rt_log("settings: no \"%.*s\"\n", n, name); return; }
     click(40, 16 + p * 41 + 10); at_row = i; see_row();
+    if (PAGES[p].row[i].kind == ACTION) { click(X_ACT(eq < n ? 1 : 0) + 40, row_y(i) + 20); return; }
     if (eq < n && PAGES[p].row[i].kind == CHOICE) { click(X_CHOICE(many(&PAGES[p].row[i])) + W_CHOICE * atoi(name + eq + 1) + 40, row_y(i) + 20); return; }
     if (eq < n) { int v = atoi(name + eq + 1); if (!slide_of(p, i)) return; click(X_SLIDE + SLIDER * v / most_of(&PAGES[p].row[i]), row_y(i) + 20); } else click(X_SWITCH + 20, row_y(i) + 20);
 }

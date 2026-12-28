@@ -121,11 +121,12 @@ static const char *MVS =         /* what a lamp sees, looking straight down: dis
 static const char *MFS =
 "#version 450 core\n"
 "in vec2 f_uv; in vec3 f_at; flat in uint f_page; layout(binding=0) uniform usampler2D vram;\n"
-"uint word(uint x, uint y) { return texelFetch(vram, ivec2(x & 1023u, y & 511u), 0).r; }\n"
+"uint word(uint x, uint y) { return texelFetch(vram, ivec2(x & 1023u, y & 1023u), 0).r; }\n"
 "void main() {\n"
 "  if (dot(f_at.xz, f_at.xz) < 5200.0) discard;\n"          /* its own post */
 "  if (f_page == 0xFFFFFFFFu) return;\n"
-"  uvec2 t = uvec2(clamp(f_uv, 0.0, 255.0)); uint x = (f_page & 15u) * 64u, y = (f_page >> 4 & 1u) * 256u + t.y, dep = f_page >> 7 & 3u, cx = (f_page >> 16 & 63u) * 16u, cy = f_page >> 22, c;\n"
+"  if ((f_page >> 12 & 15u) > uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u)[(uint(gl_FragCoord.x) & 3u) + (uint(gl_FragCoord.y) & 3u) * 4u]) discard;\n"
+"  uvec2 t = uvec2(clamp(f_uv, 0.0, 255.0)); uint x = (f_page & 15u) * 64u, y = (f_page >> 4 & 1u) * 256u + (f_page >> 11 & 1u) * 512u + t.y, dep = f_page >> 7 & 3u, cx = (f_page >> 16 & 63u) * 16u, cy = f_page >> 22, c;\n"
 "  if (dep == 0u) c = word(cx + (word(x + (t.x >> 2), y) >> ((t.x & 3u) * 4u) & 15u), cy);\n"
 "  else if (dep == 1u) c = word(cx + (word(x + (t.x >> 1), y) >> ((t.x & 1u) * 8u) & 255u), cy);\n"
 "  else c = word(x + t.x, y);\n"

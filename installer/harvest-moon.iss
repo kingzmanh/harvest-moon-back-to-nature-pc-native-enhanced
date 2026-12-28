@@ -58,6 +58,12 @@ Filename: "{app}\hmbtn.exe"; Description: "Play Harvest Moon: Back to Nature now
 ; copied from your disc; the saves (memcards) and settings (hmbtn.ini) are the player's and stay
 Type: filesandordirs; Name: "{app}\disc"
 Type: files; Name: "{app}\hmbtn.log"
+Type: files; Name: "{app}\online_report.txt"
+; the second window of co-op on one computer writes only its log and a copy of the settings there
+Type: files; Name: "{app}\player2\hmbtn.log"
+Type: files; Name: "{app}\player2\hmbtn.ini"
+Type: dirifempty; Name: "{app}\player2\memcards"
+Type: dirifempty; Name: "{app}\player2"
 
 [Code]
 var

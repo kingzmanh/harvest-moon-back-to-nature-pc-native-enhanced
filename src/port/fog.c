@@ -27,6 +27,7 @@ static u32 mix32(u32 x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x8
 /* The game forgets yesterday's weather when a day begins. */
 static int before = -1, before_day = -1, turned;
 void o11_800bfb28_orig(void);
+void weather_new_day(int sky) { before = sky; turned = 1; shed_day(before); after_day(before); }       /* the farm grew in the other game */
 OVL_HOOK(11, 800bfb28, weather_step_today) { before = (s16)RD16(WEATHER); turned = 1; o11_800bfb28_orig(); shed_day(before); after_day(before); if (getenv("HMBTN_FOGLOG")) rt_log("fog: a new day, the sky was %d and is %d\n", before, (s16)RD16(WEATHER)); }
 
 /* Ground fog needs a clear sky and still air, so that the ground cools at night, and damp: the long
@@ -49,6 +50,16 @@ int fog_wet_yesterday(void) {
     return before_day == now_ && (before == 1 || before == 3);
 }
 int fog_sky_before(void) { return before; }
+/* two players: the second one may not have seen the day before */
+void after_past(s16 *p); void after_same(const s16 *p, int whole);
+void weather_past(s16 *p) {
+    { static int test = -2; if (test == -2) test = getenv("HMBTN_PAST") ? atoi(getenv("HMBTN_PAST")) : -1; if (test >= 0 && RD32(0x800A046Cu) >= 20) { s16 a[4] = { (s16)(test == 3 ? 0 : 99), 0, 45, 0 }; before = test; turned = 1; after_same(a, 1); test = -1; } }      /* tests: the day before had that sky */
+    fog_wet_yesterday(); p[0] = (s16)((s16)RD16(YEAR) * 120 + (RD16(SEASON) & 3) * 30 + (s16)RD16(DAY)); p[1] = (s16)(before_day == p[0] ? before : -1); after_past(p + 2); }
+void weather_same(const s16 *p, int whole) {      /* whole: his is what counts */
+    s16 q[6]; weather_past(q); if (p[0] != q[0]) return;
+    if (whole && p[1] != q[1]) { before = p[1]; before_day = p[0]; turned = 0; rt_log("fog: over there the day before had sky %d, blank %u\n", before, vblank_count); }
+    after_same(p + 2, whole);
+}
 static float steam;                         /* the thin mist on water that is warmer than the air, on every still, clear dawn */
 static float minute = -1;
 void fog_step(void) {

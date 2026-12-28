@@ -3,6 +3,7 @@
 #include "storm.h"
 #include "fog.h"
 #include "blizzard.h"
+#include "mirror.h"
 
 int port_wind = 100;
 float wind_dir[2] = { WIND_AX, WIND_AZ }, wind_strength;
@@ -40,6 +41,7 @@ float wind_at(float x, float z) {
 void wind_step(void) {
     static const float force[5] = { 0.55f, 0.75f, 0.60f, 1.30f, 1.20f };
     static u32 last; static float base = -1; static int test = -2;
+    MIRROR(MR_WIND, last, PIECE(run), PIECE(base), PIECE(last)); if (mirror_new && (!(run > -1e9 && run < 1e9) || !(base > -1e9 && base < 1e9))) run = base = 0;      /* the same gust for both */
     u32 d = vblank_count - last; int w = (s16)RD16(WEATHER); float dt, t, want, swell, a;
     if (test == -2) { test = getenv("HMBTN_WEATHER") ? atoi(getenv("HMBTN_WEATHER")) : -1; make_noise(); }     /* tests: the wind of another weather */
     if (test >= 0) w = test;

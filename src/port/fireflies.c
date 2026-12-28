@@ -18,6 +18,7 @@
 #include "sun.h"
 #include "moon.h"
 #include "lights.h"
+#include "mirror.h"
 
 int port_fireflies = 1;
 #define WEATHER 0x8007AD00u
@@ -50,7 +51,9 @@ static int cell(float x, float z) { int i = (int)floorf((x - land.x) / land.step
 
 /* ------------------------------------------------------------ their life */
 typedef struct { float home[2], p[3], v[3], base, own, wait, turn, fear, glow, phase; int sits; } fly_t;
-static fly_t fly[MOST]; static int nfly, nout; static float out[MOST][4], hero[3], clock_, many;
+static fly_t fly[MOST]; static int nfly, nout; static float out[MOST][4], clock_, many;
+MIRROR_WALKERS
+#define hero men__[who__]
 
 static float lump(float x, float z) {        /* 0..1: where more of them like to be */
     int i = (int)floorf(x), j = (int)floorf(z), k; float f = x - i, g = z - j, q[4]; f = f * f * (3 - 2 * f); g = g * g * (3 - 2 * g);
@@ -92,7 +95,7 @@ static void settle(int night) {      /* the area came up, or another night: who 
 
 static float flash(float at) { at -= floorf(at); return smooth(0, 0.13f, at) * (1 - smooth(0.24f, 0.52f, at)); }        /* it comes up quickly and dies slowly */
 static void live(fly_t *f) {
-    int c = cell(f->p[0], f->p[2]); float dx = f->home[0] - f->p[0], dz = f->home[1] - f->p[2], l = hypotf(dx, dz) + 1, ax = f->p[0] - hero[0], az = f->p[2] - hero[2], away = hypotf(ax, az) + 1, gust = wind_at(f->p[0], f->p[2]), y = c >= 0 && land.ok[c] ? land.y[c] : f->base, up, want, near_ = 190 + 90 * f->own, on;
+    nearest_to(f->p[0], f->p[2]); int c = cell(f->p[0], f->p[2]); float dx = f->home[0] - f->p[0], dz = f->home[1] - f->p[2], l = hypotf(dx, dz) + 1, ax = f->p[0] - hero[0], az = f->p[2] - hero[2], away = hypotf(ax, az) + 1, gust = wind_at(f->p[0], f->p[2]), y = c >= 0 && land.ok[c] ? land.y[c] : f->base, up, want, near_ = 190 + 90 * f->own, on;
     f->base += (y - f->base) * (y < f->base ? 0.10f : 0.03f); up = f->base - f->p[1];
     f->fear = fmaxf(f->fear - DT * 0.45f, 0);
     if (away < near_ && fabsf(f->p[1] - hero[1]) < 420) { if (f->fear < 0.5f) f->turn = atan2f(az, ax) + among(-0.7f, 0.7f); f->fear = 1; f->sits = 0; f->wait = among(5, 12); }
@@ -127,7 +130,7 @@ static float hour_of_them(void) {
 }
 
 /* ------------------------------------------------------------ drawing */
-static GLuint prog, dprog, vao, vbo, evao, t_dep, t_day, dfbo, cfbo; static int W, H, due; static view_t seen; static float mirror; static int has_mirror;
+static GLuint prog, dprog, vao, vbo, evao, t_dep, t_day, dfbo, cfbo; static int W, H, due; static view_t seen; static float shine; static int has_mirror;
 /* three pictures of each: what it lights up, its mirror in the water, itself */
 static const char *VS =
 "#version 450 core\n"
@@ -184,15 +187,17 @@ static GLuint sheet(GLuint old, GLenum form, GLenum where, GLuint fbo, int w, in
 void fireflies_begin(void) { due = 0; }
 /* the scene is drawn: they live a little, and what stands where is kept */
 void fireflies_scene(const view_t *v, GLuint fbo, int w, int h) {
-    static u32 last; static int night = -1; int i, k, now = (RD16(SEASON - 2) * 4 + (RD16(SEASON) & 3)) * 31 + RD16(SEASON + 2); u32 d = vblank_count - last;
+    static u32 last; static int night = -1; int i, k, now = (RD16(SEASON - 2) * 4 + (RD16(SEASON) & 3)) * 31 + RD16(SEASON + 2); u32 d;
     if ((s16)RD16(HOUR) < 12) now--;         /* the same night until the morning */
-    last = vblank_count; due = 0; for (k = 0; k < 3; k++) hero[k] = (float)(s32)RD32(HERO + k * 4);
-    many = hour_of_them(); if (many <= 0 || !init()) return;
+    due = 0; who__ = 0; { float at[3]; for (k = 0; k < 3; k++) at[k] = (float)(s32)RD32(HERO + k * 4); walkers(at, 1); }
+    many = hour_of_them(); if (many <= 0 || !init()) { last = vblank_count; return; }
     { static int many = 100; if (many != port_amount[AM_FIREFLIES]) { many = port_amount[AM_FIREFLIES]; night = -99; } }
     if (land.fresh || now != night) { settle(now); night = now; }
+    MIRROR(MR_FIREFLIES, last, PIECE(fly), PIECE(nfly), PIECE(seed), PIECE(clock_), PIECE(last)); if (mirror_new) { guard_list(fly, sizeof *fly, MOST, 0, 0); nfly = guard_int(nfly, 0, MOST); guard_floats(&clock_, 4, 1e9f); } d = vblank_count - last; last = vblank_count;
     if (!nfly) return;
     if (d > 120) d = 1;
-    for (; d; d--) { clock_ += DT; if (clock_ > 7200) clock_ -= 7200; for (i = 0; i < nfly; i++) if (fabsf(fly[i].p[0] - hero[0]) < 4200 && fabsf(fly[i].p[2] - hero[2]) < 4200) live(&fly[i]); else fly[i].glow = 0; }
+    for (; d; d--) { clock_ += DT; if (clock_ > 7200) clock_ -= 7200; for (i = 0; i < nfly; i++) if (near_any(fly[i].p[0], fly[i].p[2], 4200)) live(&fly[i]); else fly[i].glow = 0; }
+    who__ = 0; TRACE('n', fly, nfly, glow > 0.01f);
     for (i = nout = 0; i < nfly; i++) {          /* only what is in the picture, or lights something there */
         const fly_t *f = &fly[i]; const float *p = f->p; float z, x, y, pad; if (f->glow < 0.01f) continue;
         z = v->m[6] * p[0] + v->m[7] * p[1] + v->m[8] * p[2] + v->t[2]; if (z < v->h * 0.5f) continue;
@@ -204,7 +209,7 @@ void fireflies_scene(const view_t *v, GLuint fbo, int w, int h) {
         rt_log("fireflies: he is at %.0f %.0f, %d in sight, %.2f of them out, %d near him, %d sit, %d flee, the nearest %.0f away\n", hero[0], hero[2], nout, many, near_, sit, afraid, to); }
     if (!nout) return;
     if (w != W || h != H) { t_dep = sheet(t_dep, GL_DEPTH_COMPONENT32F, GL_DEPTH_ATTACHMENT, dfbo, w, h); t_day = sheet(t_day, GL_RGBA8, GL_COLOR_ATTACHMENT0, cfbo, w, h); W = w; H = h; }
-    seen = *v; has_mirror = water_mirror(hero[0], hero[2], &mirror); gl.Disable(GL_SCISSOR_TEST); gl.DepthMask(1); gl.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    seen = *v; has_mirror = water_mirror(hero[0], hero[2], &shine); gl.Disable(GL_SCISSOR_TEST); gl.DepthMask(1); gl.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, dfbo); gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, cfbo); gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gl.BindFramebuffer(GL_FRAMEBUFFER, fbo); due = 1;
@@ -229,7 +234,7 @@ int fireflies_tint(u32 packet, int r, int g, int b, int dimmed) {
     gl.BindVertexArray(vao); gl.BindBuffer(GL_ARRAY_BUFFER, vbo); gl.BufferData(GL_ARRAY_BUFFER, 16 * nout, out, GL_STREAM_DRAW);
     for (k = 0; k < 4; k++) {
         if (k == 1 ? !(has_mirror & 1) : k == 2 ? !(has_mirror & 2) : 0) continue;
-        level = k == 1 ? mirror : water_pond(); gl.Uniform1f(U("u_level"), level); gl.Uniform1i(U("u_what"), k == 0 ? 0 : k == 3 ? 2 : 1); gl.DrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, nout, 0);
+        level = k == 1 ? shine : water_pond(); gl.Uniform1f(U("u_level"), level); gl.Uniform1i(U("u_what"), k == 0 ? 0 : k == 3 ? 2 : 1); gl.DrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP, 0, 4, nout, 0);
     }
 #undef U
     gl.Disable(GL_BLEND); gl.Disable(GL_SCISSOR_TEST); gl.DepthMask(1);

@@ -32,6 +32,8 @@ void timers_service(void) {
     int vb = 0;
     if (busy) return;
     busy = 1;
+    { static int to = -1; if (to < 0) to = getenv("HMBTN_TURBOTO") ? atoi(getenv("HMBTN_TURBOTO")) : 0;      /* tests: fast up to this blank, then at the real speed */
+      if (to && timers_turbo && vblank_count >= (u32)to) { u64 v = vtime; timers_turbo = 0; t0 = 0; t0 = time_us() - v; rt_log("real speed from blank %u\n", vblank_count); } }
     now = time_us();
     if (now > next_vblank + 200000) next_vblank = now;   /* stopped in a debugger */
     while (now >= next_vblank) { next_vblank += VBLANK_US; vblank_count++; vb++; pending++; }

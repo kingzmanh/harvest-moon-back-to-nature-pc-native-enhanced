@@ -9,6 +9,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "storm.h"
+#include "mirror.h"
 #include "thunder.h"
 #include "rain.h"
 #include "wind.h"
@@ -132,6 +133,9 @@ static int find_place(const view_t *v) {
 int storm_ready(void) { return gpu_gl && port_storm && outdoors() && RD16(WEATHER) == 3; }
 
 static void strikes(const view_t *v);
+typedef struct { u32 at; int seen, n, loud, nbolt; float t[4], power[4], struck[3], dir[3], thunder[2]; } strike_t;        /* loud: how far the thunder rolls, 0 it is near */
+static strike_t his_, my_; static float his_bolt[BOLT][8]; static int his_new;
+void storm_hear(const void *p, u32 n) { if (n < sizeof his_) return; memcpy(&his_, p, sizeof his_); his_.n = guard_int(his_.n, 1, 4); guard_floats(his_.t, sizeof his_.t + sizeof his_.power + sizeof his_.struck + sizeof his_.dir + sizeof his_.thunder, 1e6f); if (his_.nbolt < 0 || his_.nbolt > BOLT || n != sizeof his_ + (u32)his_.nbolt * sizeof *bolt) return; memcpy(his_bolt, (const u8 *)p + sizeof his_, (u32)his_.nbolt * sizeof *bolt); guard_floats(his_bolt, sizeof his_bolt, 1e6f); his_new = 1; }
 void storm_step(const view_t *v) { inside = 0; strikes(v); }
 void storm_inside(void) { inside = 1; strikes(0); }
 static void strikes(const view_t *v) {
@@ -139,6 +143,7 @@ static void strikes(const view_t *v) {
     if (test == -2) { test = -1; if (getenv("HMBTN_STRIKE")) sscanf(getenv("HMBTN_STRIKE"), "%d,%d", &test, &kind); }      /* tests: "2700,1" one strike at that blank, 1 in sight, 0 far away */
     if (vblank_count - last > 60) { hit.on = 0; next = now + 2 + 2 * rnd(); { extern int timers_turbo; dice ^= vblank_count * 2654435761u ^ (getenv("HMBTN_SEED") ? (u32)atoi(getenv("HMBTN_SEED")) * 7919u : timers_turbo ? 0 : (u32)SDL_GetPerformanceCounter()); } if (!dice) dice = 1; }      /* he has just come outside */
     if (test >= 0) strike = last < (u32)test && vblank_count >= (u32)test, near_ = kind;
+    else if (mirror_led()) next = now + 2 + 2 * rnd();       /* it strikes when it does over there */
     else if (now >= next) { strike = 1; near_ = rnd() < 0.36f || dull > 2; dull = near_ ? 0 : dull + 1; next = now + 4.5f + 9.5f * rnd() * (0.4f + 0.6f * rnd()); }
     last = vblank_count;
     if (strike) {
@@ -157,8 +162,10 @@ static void strikes(const view_t *v) {
         hit.on = 1; hit.t0 = now; hit.n = 2 + (rnd() < 0.45f);          /* it runs down the same way two or three times */
         for (i = 0; i < hit.n; i++) { hit.at[i] = i ? hit.at[i - 1] + 0.09f + 0.13f * rnd() : 0; hit.power[i] = power * (i ? 0.45f + 0.45f * rnd() : 0.75f + 0.25f * rnd()); }
         hit.power[(int)(rnd() * hit.n * 0.99f)] = power;
-        if (hit.seen || (inside && near_)) thunder(0, 25000, 0.02f + 0.05f * rnd()); else thunder(1, 8000 + 3600 * near_far, 0.9f + 3.2f * (1 - near_far));
+        my_.loud = !(hit.seen || (inside && near_)); my_.thunder[0] = my_.loud ? 8000 + 3600 * near_far : 25000; my_.thunder[1] = my_.loud ? 0.9f + 3.2f * (1 - near_far) : 0.02f + 0.05f * rnd(); thunder(my_.loud, my_.thunder[0], my_.thunder[1]);
+        if (mirror_together()) { static u8 b[sizeof my_ + sizeof bolt]; my_.at = vblank_count; my_.seen = hit.seen; my_.n = hit.n; my_.nbolt = nbolt; memcpy(my_.t, hit.at, 16); memcpy(my_.power, hit.power, 16); memcpy(my_.struck, struck, 12); memcpy(my_.dir, storm_dir, 12); memcpy(b, &my_, sizeof my_); memcpy(b + sizeof my_, bolt, (u32)nbolt * sizeof *bolt); mirror_tell(MR_STRIKE, b, (u32)(sizeof my_ + (u32)nbolt * sizeof *bolt)); }
     }
+    if (his_new) { his_new = 0; hit.on = 1; hit.seen = his_.seen; hit.n = his_.n; hit.t0 = his_.at / 60.0; memcpy(hit.at, his_.t, 16); memcpy(hit.power, his_.power, 16); memcpy(struck, his_.struck, 12); memcpy(storm_dir, his_.dir, 12); nbolt = his_.nbolt; memcpy(bolt, his_bolt, (u32)nbolt * sizeof *bolt); thunder(his_.loud, his_.thunder[0], his_.thunder[1]); }
     if (hit.on) {
         float t = (float)(now - hit.t0);
         for (i = 0; i < hit.n; i++) if (t >= hit.at[i]) { float k = hit.power[i] * (0.68f * expf(-(t - hit.at[i]) / 0.085f) + 0.32f * expf(-(t - hit.at[i]) / 0.38f)); if (k > f) f = k; }

@@ -8,6 +8,8 @@ void wings_step(const view_t *v);           /* they live a little */
 void wings_draw(const view_t *v, int sunny, int trees);      /* them and their shadows */
 int  wings_fly(int i, float p[3]);          /* where butterfly i is: 0 there is none, 1 it sits, 2 it flies; -1: no more of them */
 void wings_shoo(int i, const float p[3]);   /* somebody has jumped at it from there: up and away */
+int  wings_tell(void *to, int most);        /* two games: the butterflies are the same in both, one game leads */
+void wings_hear(const void *from, int n);
 /* from the others */
 int  flowers_count(void);                   /* flowers.c: 0 when none grow */
 void flowers_head(int i, float p[3]);       /* where the head of a flower is now, the wind has it */

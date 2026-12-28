@@ -78,3 +78,5 @@ void glr_display_size(int *w, int *h);
 void glr_present(const u32 *px, int w, int h);
 extern int glr_margin, glr_want_scale, glr_scene_seen, port_widescreen;
 int glr_read(u32 *out, int w, int h);
+void glr_own(int x, int y, int w, int h); int coop_sparks(const glr_prim_t *p);        /* player 2 (coop.c) */
+void glr_forward(u32 from, u32 to, float a, float b, float feet); void person_forward(u32 from, u32 to, const s32 *at); void glr_fade(u32 from, u32 to, int gone); int glr_faded(void);       /* a person's picture: what is below his feet lies on the ground (glr.c, coop.c) */

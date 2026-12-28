@@ -10,6 +10,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "fish.h"
+#include "mirror.h"
 #include "water.h"
 #include "sun.h"
 
@@ -31,7 +32,7 @@ typedef struct {
     int item, body, kind, alive; u32 seed;
     float x, z, d, yaw, speed, want_d, want_yaw, burst, next, size, phase, amp, bend, fear, bed, home, lane, rise; int away;
 } fish_t;
-static fish_t fish[MOST]; static int awake, nseen; static float hero[3], hero_speed;
+static fish_t fish[MOST]; static int awake, nseen; static float hero[3], hero_speed; static u32 last_; MIRROR_MEN
 static struct { float x, z, age, much; } ring[4];
 
 static u32 seed = 0x2F6E2B1u;
@@ -118,9 +119,10 @@ static void swim(fish_t *f, float dt, int cold) {
 }
 
 static void step(void) {
-    static u32 last; static int test = -2; float dt = clampf((vblank_count - last) / 60.0f, 0, 0.1f), was[2] = { hero[0], hero[2] }; int i, n, cold = (RD16(SEASON) & 3) == 3, pond = water_body(1), river = water_body(0);
-    if (vblank_count == last) return;
-    last = vblank_count;
+    static int test = -2; float dt, was[2] = { hero[0], hero[2] }; int i, n, cold = (RD16(SEASON) & 3) == 3, pond = water_body(1), river = water_body(0);
+    if (vblank_count == last_) return; if (awake) MIRROR(MR_FISH, last_, PIECE(fish), PIECE(ring), PIECE(seed), PIECE(last_)); if (mirror_new) {
+        int i; for (i = 0; i < MOST; i++) { fish_t *f = &fish[i]; int away = f->away != 0; f->body = guard_int(f->body, 0, 1); f->kind = guard_int(f->kind, 0, LEAP_CARP + NNAMED); f->alive = f->alive != 0; guard_floats(&f->x, (u32)((char *)&f->away - (char *)&f->x), 1e6f); f->away = away; } guard_floats(ring, sizeof ring, 1e6f); }
+    dt = clampf((vblank_count - last_) / 60.0f, 0, 0.2f); last_ = vblank_count;
     if (test == -2) test = getenv("HMBTN_FISHES") ? atoi(getenv("HMBTN_FISHES")) : -1;
     if (test >= 0) { for (i = 0; i < PONDFISH; i++) WR16(POND + i * 4, i < test ? LARGE + (i * 7 + i / 3) % 3 : 0); test = -1; }        /* tests: so many have been let go */
     for (i = 0; i < 3; i++) hero[i] = (float)(s32)RD32(PLAYER + i * 4);
@@ -134,7 +136,7 @@ static void step(void) {
     { static int want = -1; static const float big[NNAMED] = { 215, 185, 175, 225, 170, 118, 185 }; if (want < 0) want = getenv("HMBTN_PONDNEW") ? atoi(getenv("HMBTN_PONDNEW")) : 0;       /* tests only: a bit for each */
       for (i = 0; i < NNAMED; i++) { fish_t *f = &fish[NAMED + i]; if (!pond || !(want >> i & 1)) f->alive = 0; else if (!f->alive) { born_pond(f, LARGE, 0); f->kind = LEAP_CARP + i; f->size = big[i]; f->want_d = f->d = 30; } } }
     awake = 1;
-    for (i = 0; i < MOST; i++) if (fish[i].alive && !fish[i].away && dt > 0 && (i < PONDFISH || fabsf(fish[i].x - hero[0]) < 6000)) swim(&fish[i], dt, cold);
+    men_in(); for (i = 0; i < MOST; i++) { near_to(fish[i].x, fish[i].z); if (fish[i].alive && !fish[i].away && dt > 0 && (i < PONDFISH || fabsf(fish[i].x - hero[0]) < 6000)) swim(&fish[i], dt, cold); } men_out();
 }
 
 /* ------------------------------------------------------------ the model: nose at +x, one unit long, y up */

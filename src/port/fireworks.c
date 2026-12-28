@@ -33,8 +33,10 @@ static float rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed <<
 static float among(float a, float b) { return a + (b - a) * rnd(); }
 
 /* ------------------------------------------------------------ the game's own cues */
+int fest_dice(u32 *keep, u32 timer); void fest_burst(void);
 static void launch(void) {
-    int i, k, extra = rnd() < 0.55f ? rnd() < 0.35f ? 2 : 1 : 0; if (!seed) seed = 1;
+    int i, k, extra; { u32 d; if (fest_dice(&d, 7777)) { seed = RD32(GP + 28) | 1; WR32(GP + 28, d); } }        /* at a festival for two both see the same */
+    extra = rnd() < 0.55f ? rnd() < 0.35f ? 2 : 1 : 0; if (!seed) seed = 1;
     for (k = 0; k <= extra; k++) {
         shell_t *s; for (i = 0; i < SHELLS && shell[i].on; i++) ;
         if (i == SHELLS) return;
@@ -64,7 +66,8 @@ HOOK_FN(800151b4, prim_add_rect_mode) { if (inside && fireworks_ready()) return;
 void o11_800ee240_orig(void);
 OVL_HOOK(11, 800ee240, event_cmd_fireworks_flash) {
     int base = (s16)A1, again = (s16)A0, was = (s32)RD32(VARS + (u32)base * 4);
-    inside = base + 1; o11_800ee240_orig();
+    u32 dice; int alike = fest_dice(&dice, (u32)was);
+    inside = base + 1; o11_800ee240_orig(); if (alike) WR32(GP + 28, dice); if ((s32)RD32(VARS + (u32)base * 4) < was || again) fest_burst();
     if (!again && fireworks_ready()) { if (was + 5 == 0) launch(); if (was + 5 == 330) bang(); }
     inside = 0;
 }

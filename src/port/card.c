@@ -3,7 +3,7 @@
  * and report through the card events, as the console's do when they end. */
 #include <stdlib.h>
 #include "port.h"
-void shed_saved(const u8 *data, u32 n); void shed_read(const u8 *data, u32 n); void shed_start(void); void cat_saved(const u8 *data, u32 n); void cat_read(const u8 *data, u32 n); void cat_start(void); void after_saved(const u8 *data, u32 n); void after_read(const u8 *data, u32 n); void after_start(void);        /* shed.c: the snow on the trees belongs to each save */
+void own_saved(const u8 *data, u32 n); void own_read(const u8 *data, u32 n); void own_start(void); void shed_saved(const u8 *data, u32 n); void shed_read(const u8 *data, u32 n); void shed_start(void); void cat_saved(const u8 *data, u32 n); void cat_read(const u8 *data, u32 n); void cat_start(void); void after_saved(const u8 *data, u32 n); void after_read(const u8 *data, u32 n); void after_start(void);        /* shed.c: the snow on the trees belongs to each save */
 
 #define CARD_SIZE (128 * 1024)
 #define SwCARD 0xF4000001
@@ -21,6 +21,7 @@ static u32 last_status;
 static struct { int used, chan, first; u32 pos, size; } fds[8];
 
 static void save_card(int c) {
+    { extern int online_guest(void); if (online_guest()) { rt_log("card: on a friend's farm my own card stays as it is\n"); return; } }
     FILE *f = fopen(card_path[c], "wb");
     if (!f) { rt_log("card: cannot write %s\n", card_path[c]); return; }
     fwrite(card[c], 1, CARD_SIZE, f);
@@ -291,18 +292,19 @@ HLE_FN(800403fc, MemCardSync) {
  * (tools/marksave.py, in bytes the console leaves empty) starts beside the farm's tree instead: a save
  * for looking at the farm. The mark is gone once the game saves over it. */
 void stones_test_field(void);
-static int start_by_tree;
+static int start_by_tree; int card_by_env;       /* card_by_env: the second player, by the same settings */
 void o11_800ce744(void);
 void o11_80104a90_orig(void);
 OVL_HOOK(11, 80104a90, farm_startup) {
-    shed_start(); cat_start(); after_start();
+    shed_start(); cat_start(); after_start(); own_start();
     o11_80104a90_orig();
-    if (!start_by_tree) return;
-    start_by_tree = 0;
+    if (!start_by_tree && !card_by_env) return;
+    start_by_tree = card_by_env = 0;
     if (getenv("HMBTN_FARMMAP")) WR16(0x80070CF2, atoi(getenv("HMBTN_FARMMAP")) & 3);        /* tests: one of the 24 farms, building stage x 4 + season */
     if (getenv("HMBTN_FARMMAP") && RD16(0x80070CF2) == 3) {     /* tests: winter begins as in the game (field_daily_tick): no weeds, no crops; it shows none of them, but they would be in his way */
         int i; for (i = 0; i < 25 * 45; i++) { u32 a = 0x80071DFCu + (u32)i * 8; int v = RD16(a); if (v == 0x40 || (v >= 0x22 && v <= 0x30)) { WR16(a, v == 0x40 ? 0x167 : 0x168); WR16(a + 2, RD16(a)); WR16(a + 4, 0); WR16(a + 6, 0); } }
     }
+    { int m = getenv("HMBTN_FARMMAP") ? atoi(getenv("HMBTN_FARMMAP")) : 0; if (m >= 80 && m < 92) WR16(0x80070D06, (m - 80) / 4); }        /* tests: his house of that size */
     WR32(0x800A046C, getenv("HMBTN_FARMMAP") ? (u32)atoi(getenv("HMBTN_FARMMAP")) : RD16(0x80070CF2));             /* the farm of this season, not the house */
     if (getenv("HMBTN_FARMMAP")) WR32(0x800A0470, atoi(getenv("HMBTN_FARMMAP")));         /* tests: a hole in a mine leads from here to the next */
     if (getenv("HMBTN_DAY")) WR16(0x80070CF4, atoi(getenv("HMBTN_DAY")) - 1);        /* tests: that day of the month */
@@ -342,7 +344,7 @@ static int mc_file(int write, u32 chan, u32 namea, u32 buf, u32 ofs, u32 n) {
         if (write) card[c][o] = (u8)RD8(buf + i); else WR8(buf + i, card[c][o]);
     }
     if (write) save_card(c);
-    if (!ofs && n == 0x8000) { u8 *all = malloc(n); if (all) { for (i = 0; i < n; i++) all[i] = (u8)RD8(buf + i); if (write) { shed_saved(all, n); cat_saved(all, n); after_saved(all, n); } else { shed_read(all, n); cat_read(all, n); after_read(all, n); } free(all); } }
+    if (!ofs && n == 0x8000) { u8 *all = malloc(n); if (all) { for (i = 0; i < n; i++) all[i] = (u8)RD8(buf + i); if (write) { shed_saved(all, n); cat_saved(all, n); after_saved(all, n); own_saved(all, n); } else { shed_read(all, n); cat_read(all, n); after_read(all, n); own_read(all, n); } free(all); } }
     rt_log("card: %s %s, %u bytes at %u\n", write ? "saved" : "loaded", name, n, ofs);
     return McErrNone;
 }

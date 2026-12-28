@@ -17,6 +17,7 @@
 #include "rain.h"
 #include "after.h"
 #include "wet.h"
+#include "mirror.h"
 
 int port_leaves = 1;
 #define SEASON  0x80070CF2u
@@ -73,7 +74,10 @@ typedef struct { float at[4]; const shed_t *shed; int first, n; } source_t;     
 static source_t from[128]; static float from_y[128]; static int nfrom;
 enum { GONE, FALLS, LIES, SWIMS };
 typedef struct { float p[3], v[3], yaw, spin, tip[2], rest[2], lean[2], phase, own, life, grow; int state; u8 shape, col[3]; float size, lift; } leaf_t;
-static leaf_t leaf[MOST]; static int nleaf, was_map = -1, was_season = -1, was_n = -1; static float hero[3], walk[3], clock_; static int stirred;
+static leaf_t leaf[MOST]; static int nleaf, was_map = -1, was_season = -1, was_n = -1; static float clock_; static int stirred; static u32 tick;
+MIRROR_WALKERS
+#define hero men__[who__]
+#define walk pace__[who__]
 
 static int season_now(void) {
     static int test = -2; if (test == -2) test = getenv("HMBTN_SEASON") ? atoi(getenv("HMBTN_SEASON")) & 3 : -1;
@@ -151,7 +155,7 @@ static void settle(int season) {
 static void stir(leaf_t *f, float vx, float vz, float up) { f->state = FALLS; f->v[0] = vx; f->v[2] = vz; f->v[1] = -up; f->spin = among(-5, 5); f->phase = among(0, 2 * PI); }
 
 static void live(leaf_t *f, int i, int wet) {
-    float ax = f->p[0] - hero[0], az = f->p[2] - hero[2], away = sqrtf(ax * ax + az * az) + 0.1f, pace = hypotf(walk[0], walk[2]), gust; int c = cell(f->p[0], f->p[2]), k;
+    nearest_to(f->p[0], f->p[2]); float ax = f->p[0] - hero[0], az = f->p[2] - hero[2], away = sqrtf(ax * ax + az * az) + 0.1f, pace = hypotf(walk[0], walk[2]), gust; int c = cell(f->p[0], f->p[2]), k;
     f->life -= DT;
     if (f->life < 0 && f->state != FALLS) { f->grow -= DT * 0.8f; if (f->grow <= 0) { f->state = GONE; f->grow = 0; } return; }
     f->grow = fminf(f->grow + DT * 2.5f, 1);
@@ -161,7 +165,7 @@ static void live(leaf_t *f, int i, int wet) {
             float hard = clampf(pace / 420, 0.25f, 1.2f) * (wet ? 0.35f : 1) * among(0.6f, 1.2f) * (away < 100 ? 1 : 0.6f), out = 150 * hard; if (rnd() < (away < 100 ? 0.32f : 0.07f)) { stir(f, walk[0] * 0.55f * hard + ax / away * out + among(-40, 40), walk[2] * 0.55f * hard + az / away * out + among(-40, 40), 400 * hard + 40); stirred++; }
             return;
         }
-        if (!wet && ((u32)i + vblank_count) % 24 == 0 && (gust = wind_at(f->p[0], f->p[2])) > 0.62f + 0.55f * f->own && rnd() < 0.20f) stir(f, wind_dir[0] * gust * 200, wind_dir[1] * gust * 200, among(40, 190) * gust);      /* a gust takes it along */
+        if (!wet && ((u32)i + tick) % 24 == 0 && (gust = wind_at(f->p[0], f->p[2])) > 0.62f + 0.55f * f->own && rnd() < 0.20f) stir(f, wind_dir[0] * gust * 200, wind_dir[1] * gust * 200, among(40, 190) * gust);      /* a gust takes it along */
         return;
     }
     if (f->state == SWIMS) {
@@ -280,19 +284,21 @@ static int init(void) {
 }
 
 static void step(int wet) {
-    static u32 last; u32 d = vblank_count - last; int i, k; float at[3]; last = vblank_count; if (d > 120) d = 1; if (!d) return;
+    static u32 last; { const mirrored_t p[] = { { leaf, (u32)(sizeof *leaf * (size_t)nleaf) }, PIECE(seed), PIECE(clock_), PIECE(last) }; mirror(MR_LEAVES, p, 4, last); if (mirror_new) for (int i = 0; i < nleaf; i++) { guard_floats(&leaf[i], (u32)((char *)&leaf[i].state - (char *)&leaf[i]), 1e6f); guard_floats(&leaf[i].size, 8, 1e5f); leaf[i].state = guard_int(leaf[i].state, 0, 15); leaf[i].shape = (u8)(leaf[i].shape > 15 ? 0 : leaf[i].shape); } }
+    u32 d = vblank_count - last; int i, k; float at[3]; last = vblank_count; who__ = 0; if (d > 120) d = 1; if (!d) return;
     for (k = 0; k < 3; k++) at[k] = (float)(s32)RD32(HERO + k * 4);
-    for (k = 0; k < 3; k++) { float s = (at[k] - hero[k]) / (d * DT); hero[k] = at[k]; walk[k] = fabsf(s) > 1500 ? 0 : walk[k] * 0.5f + s * 0.5f; }        /* a jump is no walk */
+    walkers(at, d);        /* a jump is no walk */
     for (; d; d--) {
-        clock_ += DT; if (clock_ > 7200) clock_ -= 7200;
+        tick = vblank_count - d + 1; clock_ += DT; if (clock_ > 7200) clock_ -= 7200;
         for (k = 0; k < nfrom; k++) {        /* who lets go now? */
-            const source_t *s = &from[k]; float g; if (fabsf(s->at[0] - hero[0]) > FAR_ || fabsf(s->at[1] - hero[2]) > FAR_ || s->n <= 0) continue;
+            const source_t *s = &from[k]; float g; if (!near_any(s->at[0], s->at[1], FAR_) || s->n <= 0) continue;
             if (rnd() > s->shed->rate * 3.2f * DT * AMT(LEAVES)) continue;
             g = wind_at(s->at[0], s->at[1]); if (rnd() * 3.2f > 0.30f + 1.9f * g * g) continue;
             for (i = 0; i < 12; i++) { leaf_t *f = &leaf[s->first + (int)(rnd() * s->n)]; if (f->state != GONE) continue; loose(f, s, k); break; }
         }
-        for (i = 0; i < nleaf; i++) if (leaf[i].state != GONE && fabsf(leaf[i].p[0] - hero[0]) < FAR_ && fabsf(leaf[i].p[2] - hero[2]) < FAR_) live(&leaf[i], i, wet);
+        for (i = 0; i < nleaf; i++) if (leaf[i].state != GONE && near_any(leaf[i].p[0], leaf[i].p[2], FAR_)) live(&leaf[i], i, wet);
     }
+    who__ = 0; TRACE('l', leaf, nleaf, state == FALLS);
 }
 
 void leaves_draw(const view_t *v, int sunny, int trees, int rain) {

@@ -40,9 +40,9 @@ void flats_part(const glr_vtx_t *v, const glr_prim_t *p) {
     x0 = fminf(fminf(v[0].x, v[1].x), v[2].x); x1 = fmaxf(fmaxf(v[0].x, v[1].x), v[2].x); y0 = fminf(fminf(v[0].y, v[1].y), v[2].y); y1 = fmaxf(fmaxf(v[0].y, v[1].y), v[2].y);
     for (k = 0; k < 3; k++) if ((v[k].x != x0 && v[k].x != x1) || (v[k].y != y0 && v[k].y != y1)) return;
     if (x1 - x0 < 4 || y1 - y0 < 4) return;
-    page = (u32)(p->tpx / 64) | (u32)(p->tpy / 256) << 4 | (u32)p->depth << 7 | (u32)(p->clutx / 16) << 16 | (u32)p->cluty << 22;
+    page = (u32)(p->tpx / 64) | (u32)(p->tpy / 256 & 1) << 4 | (u32)(p->tpy >= 512) << 11 | (u32)p->depth << 7 | (u32)(p->clutx / 16) << 16 | (u32)p->cluty << 22 | (u32)(glr_faded() / 4) << 12;
     if (f && f->nv == 3 && f->page == page && f->x0 == x0 && f->x1 == x1 && f->y0 == y0 && f->y1 == y1) { for (k = 0; k < 3; k++) f->v[f->nv++] = v[k]; return; }
-    if (nflat == MAX_FLATS || sparks(p)) return;
+    if (nflat == MAX_FLATS || sparks(p) || coop_sparks(p)) return;
     f = &flat[nflat++];
     f->nv = 0; f->dot = 0; f->page = page; f->away = glr_list_index * 16.0f + 8.0f; f->x0 = x0; f->x1 = x1; f->y0 = y0; f->y1 = y1;
     for (k = 0; k < 3; k++) f->v[f->nv++] = v[k];

@@ -16,6 +16,7 @@
 #include "recomp_rt.h"
 #include "amount.h"
 #include "cat.h"
+#include "guard.h"
 #include "cat_sprite.h"
 #include "flats.h"
 #include "items.h"
@@ -44,6 +45,7 @@ int port_cat = 1, port_catcoat = 0, port_catshape = 0, port_catplays = 1, port_c
 #define F_ITEM  (1u << 28)
 #define CROSS 0x40
 #define CATTHING 0x108
+#define HIS_CUE 0x8000C100u     /* what the other player feels (coop.c) */
 #define PI 3.14159265f
 #define DT (1 / 60.0f)
 #define SPEED 170.0f            /* the dog has 360 */
@@ -57,7 +59,7 @@ static float dish_[2] = { OUTX, OUTZ };      /* the bowl of where he is: by the 
 enum { STANDS, WALKS, SITS, EATS, STROKED, WASHES, STRETCHES, PLAYS, SLEEPS, GOES_OUT, COMES_IN };
 enum { SNEAKS, WIGGLES, LEAPS, HAS_IT, STRIKES, CHASES, GOES };       /* how she plays */
 typedef struct { float shown, nap, p[3], act, beat, look, hurry, face, run, still, fun, from[2], to[2], up, high; int dir, state, pic, coat, comes, dash, game, prey, tries; } cat_t;      /* shown: 1, or less while she goes through the door; nap: she is petted while she sleeps; dash: she runs from him, a little faster than he can; fun: how long till she feels like playing; up: so far off the ground; prey: which butterfly, -1 something in the grass */
-static cat_t cat[MOST]; static int ncat; static float hero[3], hero_moves; static view_t eye;
+static cat_t cat[MOST]; static int ncat; static float hero[3], hero_moves, me_[3], me_moves; static view_t eye;       /* hero: whom she minds now, the nearer one of two players; me_: the one who plays here */
 static struct { float p[2], v[2]; } other[24]; static int nother;       /* the dog and the other animals: where they are, how they move */
 static const float WAY[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
 static u32 seed = 0x3C6EF35F;
@@ -95,13 +97,14 @@ void cat_saved(const u8 *data, u32 len) {
 void cat_read(const u8 *data, u32 len) {        /* a save was read; it counts when the farm starts with it */
     kept_t k[KEPT]; int i, n = all_kept(k); u32 mark = mark_of(data, len); if (getenv("HMBTN_CATKEEP") && (test_save = malloc(len))) { memcpy(test_save, data, len); test_len = len; } memset(&waits, 0, sizeof waits); waits.on = 1; for (i = 0; i < n; i++) if (k[i].mark == mark) { waits.k = k[i]; break; }
 }
+void cat_join(void);
 void cat_start(void) {
     const char *s = getenv("HMBTN_CATTIE"); held = by_door = 0; memset(&tie, 0, sizeof tie);
     if (waits.on) { tie.fed = waits.k.v[0]; tie.strokes = waits.k.v[1]; tie.fed_on = waits.k.v[2]; tie.stroked_on = waits.k.v[3]; tie.food = waits.k.v[4]; tie.inner = waits.k.v[5] & 0x1FF; tie.basket = waits.k.v[5] >> 14 & 1; } waits.on = 0;
     if (s) sscanf(s, "%d,%d,%x", &tie.fed, &tie.strokes, (unsigned *)&tie.food);       /* tests */
     if ((s = getenv("HMBTN_CATBED"))) tie.basket = atoi(s);       /* tests */
     at_home = trust() == 2;     /* the game goes on in the morning: she has slept there */ if (getenv("HMBTN_CATHOME")) at_home = atoi(getenv("HMBTN_CATHOME"));
-    say("the farm starts");
+    say("the farm starts"); cat_join();
 }
 
 int cat_basket_sold(void) { return gpu_gl && port_cat && port_cathouse && port_catbasket && !tie.basket; }
@@ -111,6 +114,7 @@ void cat_basket_buy(void) { tie.basket = 1; say("he has bought the basket"); }
 #define RATE 44100
 #define LONG (RATE * 9 / 10)
 #define PURR (RATE * 5 / 2)
+static float near_man(float x, float z); static u32 heard_; static float heard_loud; static int heard_purrs;
 static float *mew[3], *purr; static struct { const float *w; int at, n; float l, r; } voice[2];
 static void make_voice(void) {
     static int done; int k, i; float peak; if (done) return; done = 1; purr = calloc(PURR, sizeof(float));
@@ -128,7 +132,7 @@ static void make_voice(void) {
     if (purr) { float lo = 0, lo2 = 0; peak = 1e-6f; for (i = 0; i < PURR; i++) { float t = i / 44100.0f, breath = fmodf(t, 1.25f) / 1.25f, beat = fmodf(t * (breath < .5f ? 25.5f : 23.0f), 1), x = (rnd() - .5f) * fminf(beat * 10, 1) * expf(-beat * 6) * (breath < .5f ? 1 : .72f); lo += .10f * (x - lo); lo2 += .10f * (lo - lo2); purr[i] = (lo2 + .25f * lo) * fminf(1, t * 4) * fminf(1, (PURR - i) / 14000.0f); peak = fmaxf(peak, fabsf(purr[i])); } for (i = 0; i < PURR; i++) purr[i] = tanhf(2.6f * purr[i] / peak); }
 }
 static void sounds(int purrs, const float *p, float loud) {
-    float dx = p[0] - hero[0], dz = p[2] - hero[2], d = hypotf(dx, dz), q = .7f * (dx * eye.m[0] + dz * eye.m[2]) / (d + 500); int k = (int)(rnd() * 3), i = purrs != 0; make_voice();
+    float dx = p[0] - me_[0], dz = p[2] - me_[2], d = near_man(p[0], p[2]), q = .7f * (dx * eye.m[0] + dz * eye.m[2]) / (hypotf(dx, dz) + 500); int k = (int)(rnd() * 3), i = purrs != 0; heard_++; heard_purrs = i; heard_loud = loud; make_voice();
     if (d > 4500 || !(purrs ? purr : mew[k])) return; loud /= 1 + d * d / (900.0f * 900.0f); voice[i].n = 0; voice[i].w = purrs ? purr : mew[k]; voice[i].at = 0; voice[i].l = loud * sqrtf(1 - q); voice[i].r = loud * sqrtf(1 + q); voice[i].n = purrs ? PURR : LONG;
 }
 void cat_sound(s16 *pcm, int frames) {
@@ -146,7 +150,8 @@ static int yard(void) { float b[4]; if (!gpu_gl || !port_cat || !outdoors() || !
 static const struct { int map; float door[2], nest[2], dish[2]; } HOUSE[] = { { 80, { 1600, -800 }, { -830, 250 }, { -760, 640 } }, { 84, { 3200, -800 }, { 1450, -600 }, { 1430, -960 } }, { 88, { 3200, 800 }, { -1250, -720 }, { -1560, -900 } } };
 static u8 floor_[FN][FN]; static int floor_map = -1;
 void o11_800bdb88_orig(void);
-static int house(void) { int m = (int)RD32(AREA_MAP) & ~3, i; if (!gpu_gl || !port_cat || !port_cathouse || !in_play() || outdoors() || RD16(AREA_PLACE) != 2) return -1; for (i = 0; i < 3; i++) if (HOUSE[i].map == m) return i; return -1; }
+extern int house_view;      /* 0: the first player's house, where her basket is */
+static int house(void) { int m = (int)RD32(AREA_MAP) & ~3, i; if (house_view || !gpu_gl || !port_cat || !port_cathouse || !in_play() || outdoors() || RD16(AREA_PLACE) != 2) return -1; for (i = 0; i < 3; i++) if (HOUSE[i].map == m) return i; return -1; }
 static void learn_floor(void) {         /* the game is asked for every place whether he could stand there; at its own time, between two of its steps */
     static u8 raw[FN][FN]; cpu_t was = cpu; u8 ground_[160], list[96]; int i, j, a, b, n = 0, m = (int)RD32(AREA_MAP) & ~3; Uint64 t0 = SDL_GetPerformanceCounter(); if (floor_map == m) return;
     memcpy(ground_, MP(GP + 580), sizeof ground_); memcpy(list, MP(0x80061ED8), sizeof list); SP -= 64;
@@ -172,12 +177,14 @@ static int wants_in(void) { int t = RD16(0x80070CF8) * 60 + RD16(0x80070CFA); re
 static void box(float b[4]) { if (inside) { b[0] = b[1] = -FN / 2 * FINE; b[2] = b[3] = FN / 2 * FINE; } else wings_box(b); }
 int cat_inside(void) { return house() >= 0 && floor_map == ((int)RD32(AREA_MAP) & ~3); }
 int cat_ready(void) { return yard() || cat_inside(); }
+static u32 heart; static int pals_lead(void);
+#include "catlink.h"
 
 
 int cat_bowl(float at[2]) { at[0] = OUTX; at[1] = OUTZ; return yard(); }
 static int open_ground(float x, float z, float level) { float q[3]; if (inside) return house_free(x, z); return wings_spot(x, z, q) && fabsf(ground(x, z) - level) <= 60 && !weeds_at(x, z, 120) && !wild_at(x, z, 90) && !crops_at(x, z, 100); }
 static int free_at(float x, float z, float level) {
-    int i; if (hypotf(x - hero[0], z - hero[2]) < (trust() ? 120 : 190)) return 0;
+    int i; if (near_man(x, z) < (trust() ? 120 : 190)) return 0;
     for (i = 0; i < nother; i++) if (hypotf(x - other[i].p[0], z - other[i].p[1]) < 190) return 0;
     if (has_dish && hypotf(x - BOWLX, z - BOWLZ) < 85) return 0; if (to_bed(x, z) < 150) return 0;
     return open_ground(x, z, level);
@@ -189,7 +196,7 @@ static float room(const cat_t *c, int dir, float most) { float d; for (d = 60; d
 #define GRID 260
 static u16 steps_[GRID][GRID]; static float gx, gz; static int gw, gh; static u32 way_at; static float way_to[2] = { OUTX, OUTZ };
 static int cell_of(float x, float z, int *i, int *j) { *i = (int)floorf((x - gx) / CELL); *j = (int)floorf((z - gz) / CELL); return *i >= 0 && *j >= 0 && *i < gw && *j < gh; }
-static int way_free(float x, float z, float level) { return to_bed(x, z) > 150 && hypotf(x - hero[0], z - hero[2]) > (trust() ? 165 : 260) && ((inside && flap(x, z)) || open_ground(x, z, level)); }       /* and round him */
+static int way_free(float x, float z, float level) { return to_bed(x, z) > 150 && near_man(x, z) > (trust() ? 165 : 260) && ((inside && flap(x, z)) || open_ground(x, z, level)); }       /* and round him */
 static void find_way(const cat_t *c) {
     static u16 list[GRID * GRID][2]; int a = 0, n = 0, i, j, k, ti, tj; float b[4]; if (way_at && vblank_count - way_at < 240) return; way_at = vblank_count; box(b); gx = b[0]; gz = b[1]; gw = (int)((b[2] - b[0]) / CELL); gh = (int)((b[3] - b[1]) / CELL); if (gw > GRID) gw = GRID; if (gh > GRID) gh = GRID;
     memset(steps_, 0, sizeof steps_); if (!cell_of(c->p[0], c->p[2], &ti, &tj)) return;
@@ -214,7 +221,10 @@ static void choose(cat_t *c) {          /* where to: anywhere there is room, sel
 static void walk(cat_t *c, float s) {
     float x = c->p[0] + WAY[c->dir][0] * s, z = c->p[2] + WAY[c->dir][1] * s; int was = (int)(c->beat * 2);
     c->p[0] = x; c->p[2] = z; c->p[1] = ground(x, z); c->beat += s / ((port_catshape ? 114.0f : STRIDE) * (c->dash ? 1.9f : 1)); c->pic = (int)(c->beat * 6) % 6;
-    if ((int)(c->beat * 2) != was && snow_ready()) { float a = 10, b = (int)(c->beat * 2) & 1 ? 17 : -17;      /* a cat puts the hind paw where the front one was */ b *= .6f; tracks_cat(x + WAY[c->dir][0] * a - WAY[c->dir][1] * b, z + WAY[c->dir][1] * a + WAY[c->dir][0] * b, WAY[c->dir][0], WAY[c->dir][1], 1); }
+    if ((int)(c->beat * 2) != was) print_(c);
+}
+static void print_(const cat_t *c) {
+    float x = c->p[0], z = c->p[2]; if (snow_ready()) { float a = 10, b = (int)(c->beat * 2) & 1 ? 17 : -17;      /* a cat puts the hind paw where the front one was */ b *= .6f; tracks_cat(x + WAY[c->dir][0] * a - WAY[c->dir][1] * b, z + WAY[c->dir][1] * a + WAY[c->dir][0] * b, WAY[c->dir][0], WAY[c->dir][1], 1); }
 }
 static int follow(cat_t *c, float s) {         /* a step on the way that was found; 0: there is none */
     int i, j, k, best = -1, n; float x, z; if (!cell_of(c->p[0], c->p[2], &i, &j)) return 0; n = steps_[j][i];
@@ -228,7 +238,7 @@ static int follow(cat_t *c, float s) {         /* a step on the way that was fou
 }
 static int come(cat_t *c, int shy, float flee) {       /* on the way to the bowl; 0: not now */
     int i, j, k, n; float s = SPEED * DT * 1.7f, d = hypotf(c->p[0] - BOWLX, c->p[2] - BOWLZ);
-    if (shy && hypotf(hero[0] - BOWLX, hero[2] - BOWLZ) < flee + 160) return 0;        /* she waits until he is gone */
+    if (shy && near_man(BOWLX, BOWLZ) < flee + 160) return 0;        /* she waits until he is gone */
     if (!cell_of(c->p[0], c->p[2], &i, &j) || !gw) { find_way(c); if (!cell_of(c->p[0], c->p[2], &i, &j)) return 0; }
     if (!c->comes) { way_at = 0; way_to[0] = BOWLX; way_to[1] = BOWLZ; if (shy == 0 || rnd() < .5f) sounds(0, c->p, .5f); } c->comes = 1; find_way(c); cell_of(c->p[0], c->p[2], &i, &j); n = steps_[j][i];
     if (d < 190 && (n == 1 || d < 130)) { c->state = EATS; c->act = 9; c->dir = toward(c, BOWLX, BOWLZ); c->beat = 0; return 1; }
@@ -305,9 +315,10 @@ static void play(cat_t *c) {
 /* ------------------------------------------------------------ in his house */
 #define THERE 26
 static float gone_, awake, comes_in;        /* till she says something at the door; in the morning: how long she sleeps on; till she comes in */
-static int in_sight(float x, float z) {       /* does he see that place? */
-    float a = eye.m[0] * x + eye.m[2] * z + eye.t[0], b = eye.m[3] * x + eye.m[5] * z + eye.t[1], d = eye.m[6] * x + eye.m[8] * z + eye.t[2]; if (d < eye.h * .5f) return 0; a = a * eye.h / d; b = b * eye.h / d; return fabsf(a) < (eye.x2 - eye.x1) * .5f + 25 && b > (eye.y1 - eye.y2) * .5f - 20 && b < (eye.y2 - eye.y1) * .5f + 50;
+static int sees(const view_t *v_, float x, float z) {
+    const view_t eye = *v_; float a = eye.m[0] * x + eye.m[2] * z + eye.t[0], b = eye.m[3] * x + eye.m[5] * z + eye.t[1], d = eye.m[6] * x + eye.m[8] * z + eye.t[2]; if (d < eye.h * .5f) return 0; a = a * eye.h / d; b = b * eye.h / d; return fabsf(a) < (eye.x2 - eye.x1) * .5f + 25 && b > (eye.y1 - eye.y2) * .5f - 20 && b < (eye.y2 - eye.y1) * .5f + 50;
 }
+static int in_sight(float x, float z) { return sees(&eye, x, z) || (him_here && sees(&his_eye, x, z)); }       /* does he see that place? */
 static int goes_in(cat_t *c) {          /* outside, when it is time: to the door, and there she waits; as soon as nobody looks she is inside */
     float x = OUTX + 320, z = OUTZ - 100, d = hypotf(c->p[0] - x, c->p[2] - z); int i, k; if (!wants_in()) { gone_ = 0; return 0; }
     if (!in_sight(c->p[0], c->p[2]) && !in_sight(x, z)) { at_home = 1; ncat = 0; say("nobody looks: she is in the house"); return 1; }
@@ -347,7 +358,7 @@ static void live_home(cat_t *c) {
     if (to_bed(c->p[0], c->p[2]) < 152 && !(c->fun < 0 && !leaves && !hungry)) {      /* out of the basket, over its edge */
         const float *to = hungry ? dish_ : leaves ? door : 0; float dx = c->p[0] - bed_[0], dz = c->p[2] - bed_[1], best = -1e9f; int i; k = -1;
         if (fabsf(dx) + fabsf(dz) > 8) k = fabsf(dx) > fabsf(dz) ? (dx > 0 ? 0 : 2) : dz > 0 ? 1 : 3;
-        else for (i = 0; i < 4; i++) { float x = bed_[0] + WAY[i][0] * 215, z = bed_[1] + WAY[i][1] * 215, d = hypotf(x - hero[0], z - hero[2]), f; if (d < 150 || !house_free(x, z)) continue; f = (to ? -hypotf(x - to[0], z - to[1]) : 0) + fminf(d, 400) * .5f; if (f > best) { best = f; k = i; } }
+        else for (i = 0; i < 4; i++) { float x = bed_[0] + WAY[i][0] * 215, z = bed_[1] + WAY[i][1] * 215, d = near_man(x, z), f; if (d < 150 || !house_free(x, z)) continue; f = (to ? -hypotf(x - to[0], z - to[1]) : 0) + fminf(d, 400) * .5f; if (f > best) { best = f; k = i; } }
         if (k < 0 || hypotf(c->p[0] + WAY[k][0] * 60 - hero[0], c->p[2] + WAY[k][1] * 60 - hero[2]) < 105) { c->pic = 13; c->state = SITS; c->act = .5f; return; }
         c->dir = k; c->state = WALKS; c->act = 1; walk(c, s); return; }
     if (hungry && c->hurry <= 0) { if (come(c, 0, 0)) return; c->still = 15; c->comes = 0; }
@@ -366,10 +377,11 @@ static void appear(int how) {        /* there she sleeps, or she comes in just n
     cat_t *c = &cat[0]; const float *p = how == SLEEPS ? HOUSE[house()].nest : HOUSE[house()].door; memset(c, 0, sizeof *c); c->coat = -1; c->state = how; c->p[0] = p[0] + (how == COMES_IN ? 130 : 0); c->p[2] = p[1]; c->dir = how == SLEEPS ? 1 : 2; c->pic = how == SLEEPS ? 26 : 0; c->shown = how == SLEEPS; c->act = among(50, 120); c->fun = among(14, 30); c->look = 1; c->face = c->dir * PI / 2; ncat = 1; at_home = 1; way_at = 0; awake = among(9, 16); say(how == SLEEPS ? "she sleeps in his house" : "she comes into the house");
 }
 static void at_his_house(u32 d) {
-    if (ncat || trust() < 2 || !wants_in()) return; if (hypotf(hero[0] - HOUSE[house()].door[0], hero[2] - HOUSE[house()].door[1]) < 420) return; comes_in -= d * DT; if (comes_in <= 0) { comes_in = 3; appear(COMES_IN); }
+    if (ncat || trust() < 2 || !wants_in() || elsewhere()) return; if (near_man(HOUSE[house()].door[0], HOUSE[house()].door[1]) < 420) return; comes_in -= d * DT; if (comes_in <= 0) { comes_in = 3; appear(COMES_IN); }
 }
 void f_8001fabc(void);
 #include "pals.h"
+static int pals_lead(void) { return pal.on && pal.drives; }
 static void live(cat_t *c) {
     float s = SPEED * DT * (c->hurry <= 0 ? 1 : c->dash ? 4.5f : 2.3f), near_, hd = hypotf(c->p[0] - hero[0], c->p[2] - hero[2]), flee = 700 - 120.0f * tie.fed; int i, T = trust(), mine = c == cat, hurried = c->hurry > 0;
     c->hurry -= DT; c->act -= DT; c->still -= DT; c->fun -= DT; if (c->hurry <= 0) c->dash = 0;
@@ -409,13 +421,14 @@ static void live(cat_t *c) {
 static void settle(int i) {
     float b[4], q[3]; int k, door = i == 0 && (by_door || (trust() && rnd() < .5f)); cat_t *c = &cat[i]; const char *s = getenv("HMBTN_CATAT"); static float at[2]; int test = s && sscanf(s, "%f,%f", &at[0], &at[1]) == 2;      /* tests: about where */
     memset(c, 0, sizeof *c); c->shown = 1; c->coat = i ? (port_catcoat + i) & 3 : -1; c->pic = 6; c->act = among(.5f, 3); c->dir = (int)(rnd() * 4) & 3; c->look = 1; c->fun = among(8, 30); wings_box(b); if (!test && door) { test = 1; at[0] = OUTX + 320; at[1] = OUTZ - 100; }
-    for (k = 0; k < 600; k++) { float x = test ? at[0] + among(-300, 300) : among(b[0], b[2]), z = test ? at[1] + among(-300, 300) : among(b[1], b[3]); if (!wings_spot(x, z, q) || !free_at(x, z, ground(x, z)) || (!test && hypotf(x - hero[0], z - hero[2]) < 700)) continue; c->p[0] = x; c->p[2] = z; c->p[1] = ground(x, z); if (room(c, 0, 300) + room(c, 1, 300) + room(c, 2, 300) + room(c, 3, 300) < 400) continue; ncat = i + 1; c->face = c->dir * PI / 2; break; }
+    for (k = 0; k < 600; k++) { float x = test ? at[0] + among(-300, 300) : among(b[0], b[2]), z = test ? at[1] + among(-300, 300) : among(b[1], b[3]); if (!wings_spot(x, z, q) || !free_at(x, z, ground(x, z)) || (!test && near_man(x, z) < 700)) continue; c->p[0] = x; c->p[2] = z; c->p[1] = ground(x, z); if (room(c, 0, 300) + room(c, 1, 300) + room(c, 2, 300) + room(c, 3, 300) < 400) continue; ncat = i + 1; c->face = c->dir * PI / 2; break; }
 }
 static void others(const view_t *v, u32 d) {
     float f[24][4]; const wall_t *w; int i, j, n; flats_cards(v, &w); n = flats_feet(f, 24);
     typeof(other[0]) was[24]; int nwas = nother; memcpy(was, other, sizeof was); nother = 0;
     for (i = 0; i < n; i++) {
         if (hypotf(f[i][0] - hero[0], f[i][2] - hero[2]) < 90) continue;       /* that is he himself */
+        if (him_here && hypotf(f[i][0] - him[0], f[i][2] - him[2]) < 90) continue;
         if (pals_dog(f[i][0], f[i][2])) continue;
         other[nother].p[0] = f[i][0]; other[nother].p[1] = f[i][2]; other[nother].v[0] = other[nother].v[1] = 0;
         for (j = 0; j < nwas; j++) if (hypotf(was[j].p[0] - f[i][0], was[j].p[1] - f[i][2]) < 14 * (float)(d + 1)) { int k; for (k = 0; k < 2; k++) other[nother].v[k] = was[j].v[k] * .7f + .3f * (other[nother].p[k] - was[j].p[k]) / (float)(d ? d : 1); break; }
@@ -425,21 +438,30 @@ static void others(const view_t *v, u32 d) {
 static float turn_to(float a, float b) { return fmodf(b - a + 9 * PI, 2 * PI) - PI; }
 int cat_step(const view_t *v) {
     static u32 since; static int was = -1, land; float p[3]; int i, now = RD16(AREA_MAP) * 64 + RD16(SEASON + 2), want = getenv("HMBTN_CATS") ? atoi(getenv("HMBTN_CATS")) : 1; u32 d = vblank_count - since;
-    if (!cat_ready()) { ncat = 0; was = -1; return 0; } inside = !yard(); furniture();
+    if (!cat_ready() || (link_role == 2 && (!his.turn || not_yet()))) { ncat = 0; was = -1; return 0; } inside = !yard(); furniture(); { float q[3]; int f, h = link_him(q, &f) && his.here == inside + 1; if (h) { if (him_here && d && d < 30) him_moves += (hypotf(q[0] - him[0], q[2] - him[2]) / d * 60 - him_moves) * .3f; else if (!him_here) him_moves = 0; if (d || !him_here) memcpy(him, q, sizeof him); his_faces = f; } him_here = h; }
     if (!d && was == now) return ncat + has_bed + has_dish;
     eye = *v; since = vblank_count; for (i = 0; i < 3; i++) p[i] = (float)(s32)RD32(HERO + i * 4);
-    if (d < 30) hero_moves += (hypotf(p[0] - hero[0], p[2] - hero[2]) / d * 60 - hero_moves) * .3f; memcpy(hero, p, sizeof hero); others(v, d);
+    if (d < 30) hero_moves += (hypotf(p[0] - hero[0], p[2] - hero[2]) / d * 60 - hero_moves) * .3f; memcpy(hero, p, sizeof hero); memcpy(me_, p, sizeof me_); me_moves = hero_moves; steps_n++; if (!link_live()) own = 1; others(v, d);
     if (now != was || (!inside && land != wings_land() && d > 20)) {
         seed = getenv("HMBTN_SEED") ? (u32)atoi(getenv("HMBTN_SEED")) * 2654435761u | 1 : (seed ^ vblank_count * 2654435761u) | 1; for (i = 0; i < 8; i++) rnd();
-        if (!getenv("HMBTN_CATFOOD")) { eaten(&tie.food); if (at_home && trust() == 2) eaten(&tie.inner); }        /* while he was away; tests: it lies there still */
-        was = now; land = wings_land(); ncat = 0; way_at = 0; d = 1; if (pal.on) pals_end(among(15, 40));
-        if (inside) { if (at_home && trust() == 2) appear(SLEEPS); else comes_in = among(1, 2.2f); }
-        else { if (wants_in() && !getenv("HMBTN_CATAT")) at_home = 1; else if (at_home) { at_home = 0; by_door = 1; } if (!at_home) for (i = 0; i < want && i < MOST; i++) settle(i); by_door = 0; } }
+        int new_day = was >= 0 && was / 64 == now / 64, there = link_live() ? his.here : 0, led = him_here && !(new_day && link_role == 1); if (him_here && !led) lead(); if (led) { own = 0; if (turn_ >= his.turn) turn_ = his.turn ? his.turn - 1 : 0; } else if (link_live() && !him_here) lead();
+        if (!getenv("HMBTN_CATFOOD")) { if (new_day || there != 1) eaten(&tie.food); if ((new_day || there != 2) && at_home && trust() == 2) eaten(&tie.inner); }        /* while he was away; tests: it lies there still */
+        was = now; land = wings_land(); ncat = 0; way_at = 0; d = 1; if (pal.on) pals_end(among(15, 40)); cat_at = inside + 1;
+        if (led) his_new = 1; else if (inside) { if (at_home && trust() == 2 && !elsewhere()) appear(SLEEPS); else comes_in = among(1, 2.2f); }
+        else { if (wants_in() && !getenv("HMBTN_CATAT")) at_home = 1; else if (at_home && !elsewhere()) { at_home = 0; by_door = 1; } if (!at_home) for (i = 0; i < want && i < MOST; i++) settle(i); by_door = 0; } }
     if (d > 120) d = 1;
     if (test_save && vblank_count > (u32)atoi(getenv("HMBTN_CATKEEP"))) { cat_saved(test_save, test_len); free(test_save); test_save = 0; }
-    if (inside) at_his_house(d); else if (at_home && !wants_in() && !in_sight(OUTX + 320, OUTZ - 100)) { at_home = 0; by_door = 1; settle(0); by_door = 0; }      /* morning, and he has been out all night */
-    for (; d; d--) for (i = held; i < ncat; i++) { cat_t *c = &cat[i]; if (inside) { live_home(c); c->p[1] = ground(c->p[0], c->p[2]); } else live(c); c->face += turn_to(c->face, c->dir * PI / 2) * .14f; c->run += ((c->state == WALKS ? 1 : 0) - c->run) * .15f; }
-    if (getenv("HMBTN_CATLOG") && vblank_count % 4 < 2) for (i = 0; i < ncat; i++) rt_log("cat %d %u: does %d dir %d pic %d at %.0f %.0f %.0f, he %.0f away, others %d, the nearest %.0f away%s, eye %.0f %.0f %.0f, up %.0f\n", i, vblank_count, cat[i].state, cat[i].dir, cat[i].pic, cat[i].p[0], cat[i].p[1], cat[i].p[2], hypotf(cat[i].p[0] - hero[0], cat[i].p[2] - hero[2]), nother, nother ? ({ float b = 1e9f; int k; for (k = 0; k < nother; k++) b = fminf(b, hypotf(cat[i].p[0] - other[k].p[0], cat[i].p[2] - other[k].p[1])); b; }) : 9999, held ? ", held" : "", eye.t[0], eye.t[1], eye.t[2], cat[i].up);
+    if (link_live()) {       /* two games, one cat */
+        if (link_role == 2 && ncat && !held && elsewhere()) { ncat = 0; pals_end(20); say("she is with the other one"); }       /* both came at the same moment, each with her */
+        if ((!own && !him_here) || (!own && !his_lead() && link_role == 1) || (!own && his_froze > 60 && !his.held)) lead();
+        if (!own) { adopt(); goto told; }
+        if (!inside && !ncat && !at_home && !elsewhere() && vblank_count % 32 < d) { settle(0); by_door = 0; }
+    }
+    if (inside) at_his_house(d); else if (at_home && !elsewhere() && !wants_in() && !in_sight(OUTX + 320, OUTZ - 100)) { at_home = 0; by_door = 1; settle(0); by_door = 0; }      /* morning, and he has been out all night */
+    for (; d; d--) for (i = held; i < ncat; i++) { cat_t *c = &cat[i]; if (him_here) { int h = hypotf(c->p[0] - him[0], c->p[2] - him[2]) < hypotf(c->p[0] - me_[0], c->p[2] - me_[2]); memcpy(hero, h ? him : me_, sizeof hero); hero_moves = h ? him_moves : me_moves; } if (inside) { live_home(c); c->p[1] = ground(c->p[0], c->p[2]); } else live(c); c->face += turn_to(c->face, c->dir * PI / 2) * .14f; c->run += ((c->state == WALKS ? 1 : 0) - c->run) * .15f; }
+    memcpy(hero, me_, sizeof hero); hero_moves = me_moves;
+told:
+    if (getenv("HMBTN_CATLOG") && (vblank_count % 4 < 2 || getenv("HMBTN_DRAWALL"))) for (i = 0; i < ncat; i++) rt_log("cat %d %u: does %d dir %d pic %d at %.0f %.0f %.0f, he %.0f away, others %d, the nearest %.0f away%s, eye %.0f %.0f %.0f, up %.0f dog %d %d does %d faces %d\n", i, vblank_count, cat[i].state, cat[i].dir, cat[i].pic, cat[i].p[0], cat[i].p[1], cat[i].p[2], hypotf(cat[i].p[0] - hero[0], cat[i].p[2] - hero[2]), nother, nother ? ({ float b = 1e9f; int k; for (k = 0; k < nother; k++) b = fminf(b, hypotf(cat[i].p[0] - other[k].p[0], cat[i].p[2] - other[k].p[1])); b; }) : 9999, held ? ", held" : "", eye.t[0], eye.t[1], eye.t[2], cat[i].up, (s32)RD32(DOG_AT), (s32)RD32(DOG_AT + 8), RD16(DOG_POSE), RD16(DOG_FACES));
     return ncat + has_bed + has_dish;
 }
 
@@ -456,43 +478,44 @@ static int food(int id) {
 static float ahead(float x, float z, float *dist) { int f = RD16(FACING) & 3; static const float to[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } }; float dx = x - hero[0], dz = z - hero[2]; *dist = hypotf(dx, dz) + 1e-3f; return (dx * to[f][0] + dz * to[f][1]) / *dist; }
 static int button(void) {
     u32 fl = RD32(FLAGS); float d, a; int id = RD16(INHAND), i; if (getenv("HMBTN_CATLOG")) rt_log("cat: button at %u: faces %d, flags %x, in hand %x, bowl %.0f away\n", vblank_count, RD16(FACING), fl, id, hypotf(hero[0] - BOWLX, hero[2] - BOWLZ)); if (!cat_ready() || held || fl & (1u << 8 | F_SCENE)) return 0;
-    for (i = 0; i < 3; i++) hero[i] = (float)(s32)RD32(HERO + i * 4);
+    for (i = 0; i < 3; i++) me_[i] = hero[i] = (float)(s32)RD32(HERO + i * 4);
     furniture(); inside = !yard(); if (has_dish && fl & F_ITEM && food(id)) {
         a = ahead(BOWLX, BOWLZ, &d); if (FOOD || d > 380 || (d > 150 && a < .35f)) return 0;
         doing = FILLS; gives = id; out_of_hand(); pose_him(0x14, (RD16(FACING) & 3) + 0x0B, -2); return 1;
     }
-    if (!ncat || fl & (F_ITEM | F_BIG) || id || !trust()) return 0;
+    if (!ncat || fl & (F_ITEM | F_BIG) || id || !trust() || HE_HOLDS) return 0;
     a = ahead(cat[0].p[0], cat[0].p[2], &d); if (cat[0].up > 0 || cat[0].shown < 1 || d > (inside ? 300 : 360) || (d > 100 && a < (inside ? .6f : .45f))) return 0;
     if (!inside && trust() == 2 && tie.stroked_on == today()) {        /* the game lifts her as it lifts the dog */
-        u32 sp = SP; SP -= 48; WR16(SP + 32, CATTHING); WR16(SP + 34, 0); WR16(SP + 36, 1); A0 = SP + 32; o11_800cb540(); SP = sp; held = 1; cat[0].comes = 0; if (rnd() < .4f) sounds(0, cat[0].p, .5f); say("he lifts her"); return 1;
+        u32 sp = SP; SP -= 48; WR16(SP + 32, CATTHING); WR16(SP + 34, 0); WR16(SP + 36, 1); A0 = SP + 32; o11_800cb540(); SP = sp; lead(); held = 1; cat[0].comes = 0; if (rnd() < .4f) sounds(0, cat[0].p, .5f); say("he lifts her"); return 1;
     }
-    doing = STROKES; cat[0].state = STROKED; cat[0].act = 2.6f; cat[0].beat = 0; cat[0].hurry = 0; if (cat[0].nap <= 0) cat[0].dir = toward(&cat[0], hero[0], hero[2]); heart = vblank_count; WR16(CUE, 0x25); WR16(CUE + 2, 0x55); sounds(1, cat[0].p, .5f);
+    lead(); doing = STROKES; cat[0].state = STROKED; cat[0].act = 2.6f; cat[0].beat = 0; cat[0].hurry = 0; if (cat[0].nap <= 0) cat[0].dir = toward(&cat[0], hero[0], hero[2]); heart = vblank_count; WR16(CUE, 0x25); WR16(CUE + 2, 0x55); sounds(1, cat[0].p, .5f);
     if (tie.stroked_on != today()) { tie.stroked_on = today(); tie.strokes++; } say("he strokes her"); pose_him(0x14, (RD16(FACING) & 3) + 0x43, 130); return 1;
 }
 OVL_HOOK(11, 800c8d24, player_handle_pickup) { if (A1 & CROSS && port_cat) { u32 a0 = A0, a1 = A1; if (button()) { V0 = 1; return; } A0 = a0; A1 = a1; } o11_800c8d24_orig(); }
 OVL_HOOK(11, 800c580c, player_run_action) {
     if (doing && RD16(MODE) == 0x14) {
-        if (doing == FILLS) { FOOD = gives; A0 = 7; f_8001fabc(); way_at = 0; say("he fills the bowl"); }
+        if (doing == FILLS) { FOOD = gives; { u32 r = RA; RA = 0x800C580Cu; A0 = 7; f_8001fabc(); RA = r; } way_at = 0; say("he fills the bowl"); }
         doing = NOTHING; o11_800cb4e0(); V0 = 0; return;
     }
     doing = NOTHING; o11_800c580c_orig();
 }
 static void put_down(float x, float z) {        /* there, or as near to it as she can stand */
     int i, k; held = 0; if (!ncat) { by_door = 1; return; }
-    for (i = 0; i < 9; i++) for (k = 0; k < 16; k++) { float a = k * PI / 8, u = x + cosf(a) * i * 60, w = z + sinf(a) * i * 60; if (open_ground(u, w, ground(u, w)) && fabsf(ground(u, w) - hero[1]) < 120 && hypotf(u - hero[0], w - hero[2]) > 130 && hypotf(u - OUTX, w - OUTZ) > 90) { cat[0].p[0] = u; cat[0].p[2] = w; cat[0].p[1] = ground(u, w); i = 99; break; } }
+    for (i = 0; i < 9; i++) for (k = 0; k < 16; k++) { float a = k * PI / 8, u = x + cosf(a) * i * 60, w = z + sinf(a) * i * 60; if (open_ground(u, w, ground(u, w)) && fabsf(ground(u, w) - hero[1]) < 120 && near_man(u, w) > 130 && hypotf(u - OUTX, w - OUTZ) > 90) { cat[0].p[0] = u; cat[0].p[2] = w; cat[0].p[1] = ground(u, w); i = 99; break; } }
     cat[0].state = SITS; cat[0].act = among(3, 6); cat[0].still = 12; cat[0].hurry = 0; cat[0].up = 0; cat[0].dir = toward(&cat[0], hero[0], hero[2]); cat[0].face = cat[0].dir * PI / 2; say("he puts her down");
 }
 OVL_HOOK(11, 800cf044, farm_place_held) { if ((u16)A0 == CATTHING && held) { put_down((float)(s32)RD32(A2), (float)(s32)RD32(A2 + 8)); return; } o11_800cf044_orig(); }
 OVL_HOOK(11, 800c401c, player_frame_update) {
-    int id = RD16(INHAND); if (house() >= 0) learn_floor(); catshop_test();
+    int id = RD16(INHAND); if (house() >= 0) learn_floor(); catshop_test(); if (drop_it) { drop_it = 0; if (held) { if (id == CATTHING) { out_of_hand(); o11_800cb4e0(); id = 0; } held = 0; } }        /* both reached for her at once, the other one has her */
     if (held && id == CATTHING && RD32(FLAGS) & 8 && yard()) { out_of_hand(); o11_800cb4e0(); put_down(hero[0] + 150, hero[2] + 60); by_door = 1; id = 0; }        /* he goes through a door: she stays outside and waits */
     if ((id == CATTHING || held) && !(RD32(FLAGS) & F_SCENE) && (!yard() || !port_cat) && (RD16(AREA_PLACE) != 1 || !port_cat)) { if (id == CATTHING) { out_of_hand(); o11_800cb4e0(); } held = 0; by_door = 1; say("she stays on the farm"); }      /* she does not come along */
     else if (held && id != CATTHING && RD16(MODE) != 0x0E) put_down(hero[0], hero[2]);
-    o11_800c401c_orig();
+    share_touch(0); o11_800c401c_orig(); share_touch(1); coop_bath();
 }
 OVL_HOOK(11, 80107e2c, cue_draw_frame) {        /* the heart is hers */
-    if (A0 == CUE && heart && vblank_count - heart < 150 && ncat) {
-        const float at[2][3] = { { hero[0] + 150, hero[1] - 100, hero[2] - 150 }, { cat[0].p[0], cat[0].p[1], cat[0].p[2] } }; float q[2][2]; int k; const view_t *v = &eye;        /* from the point at his hand, where the game has it, to her */
+    int his_ = A0 == HIS_CUE; const float *who = his_ ? him : hero;
+    if ((his_ ? him_here && his.heart : A0 == CUE && heart && vblank_count - heart < 150) && ncat) {
+        const float at[2][3] = { { who[0] + 150, who[1] - 100, who[2] - 150 }, { cat[0].p[0], cat[0].p[1], cat[0].p[2] } }; float q[2][2]; int k; const view_t *v = &eye;        /* from the point at his hand, where the game has it, to her */
         for (k = 0; k < 2; k++) { const float *p = at[k]; float z = fmaxf(v->m[6] * p[0] + v->m[7] * p[1] + v->m[8] * p[2] + v->t[2], v->h * .5f); q[k][0] = (v->m[0] * p[0] + v->m[1] * p[1] + v->m[2] * p[2] + v->t[0]) * v->h / z; q[k][1] = (v->m[3] * p[0] + v->m[4] * p[1] + v->m[5] * p[2] + v->t[1]) * v->h / z; }
         A2 = (u32)(s32)((s16)A2 + q[1][0] - q[0][0]); A3 = (u32)(s32)((s16)A3 + 40 + q[1][1] - q[0][1] - 34);
     }
@@ -503,17 +526,17 @@ OVL_HOOK(11, 80107e2c, cue_draw_frame) {        /* the heart is hers */
 static struct { float x, y, away; } arms; static int in_arms;
 void cat_begin(void) { in_arms = 0; }
 int cat_held(const glr_vtx_t *v, const glr_prim_t *p) {
-    float f[2]; int second; if (!port_cat || !gpu_gl || !held || !yard() || hand_code(v, p, &second, f) != CATTHING) return 0;
+    float f[2]; int second; if (!port_cat || !gpu_gl || !IN_HAND || (HE_HOLDS && p->tpy < 512) || !yard() || hand_code(v, p, &second, f) != CATTHING) return 0;
     if (!in_arms) { in_arms = 1; arms.x = f[0]; arms.y = f[1]; arms.away = glr_list_index * 16.0f + 8.0f; if (getenv("HMBTN_CATLOG")) { float h[3]; int k; for (k = 0; k < 3; k++) h[k] = (float)(s32)RD32(HERO + k * 4); rt_log("cat arms at %u: away %.0f, he %.0f\n", vblank_count, arms.away, eye.m[6] * h[0] + eye.m[7] * h[1] + eye.m[8] * h[2] + eye.t[2]); } } return 1;
 }
 static int carried(const view_t *v, cat_t *c, float *near_) {
     float q, s[3]; int j; static const int way[4] = { 3, 2, 1, 0 }; if (!in_arms) return 0; *c = cat[0]; q = fmaxf(arms.away, 200) / v->h; s[0] = (arms.x + glr_margin - v->ox) * q - v->t[0]; s[1] = (arms.y + 2 - v->oy) * q - v->t[1]; s[2] = v->h * q - v->t[2];
     for (j = 0; j < 3; j++) c->p[j] = v->back[j] * s[0] + v->back[3 + j] * s[1] + v->back[6 + j] * s[2];
-    c->dir = way[RD16(FACING) & 3]; c->face = c->dir * PI / 2; c->pic = 14; c->run = 0; *near_ = arms.away + (c->dir == 1 || c->dir == 2 ? 10 : -6); return 1;        /* he turns his back to us: then she is behind him */
+    c->dir = way[(HE_HOLDS ? his_faces : RD16(FACING)) & 3]; c->face = c->dir * PI / 2; c->pic = 14; c->run = 0; *near_ = arms.away + (c->dir == 1 || c->dir == 2 ? 10 : -6); return 1;        /* he turns his back to us: then she is behind him */
 }
 
 void o11_801090a4_orig(void);
-OVL_HOOK(11, 801090a4, dog_update_phase) { if (!pals_drive_the_dog()) o11_801090a4_orig(); }
+OVL_HOOK(11, 801090a4, dog_update_phase) { if (share_led(33)) { V0 = 0; return; } if (!pals_drive_the_dog()) o11_801090a4_orig(); }
 /* ------------------------------------------------------------ painting her */
 static GLuint prog, dprog, tex, vao; static float card[3], cside[2];
 static const char *VS =
@@ -584,8 +607,8 @@ void cat_sunpass(const float *m) {
     gl.BindVertexArray(vao); gl.UseProgram(bdprog); gl.Uniform4fv(gl.GetUniformLocation(bdprog, "u_sunm"), 3, m); bowl(bdprog); if (port_catshape && !in_arms) return;
     cside[0] = sun_dir[2] / l; cside[1] = -sun_dir[0] / l; if (cside[0] * card[0] + cside[1] * card[1] < 0) { cside[0] = -cside[0]; cside[1] = -cside[1]; }
     gl.UseProgram(dprog); gl.Uniform4fv(gl.GetUniformLocation(dprog, "u_sunm"), 3, m); gl.Uniform4f(gl.GetUniformLocation(dprog, "u_card"), cside[0], cside[1], 7.6f, 8.4f); gl.ActiveTexture(GL_TEXTURE0); gl.BindTexture(GL_TEXTURE_2D, tex);
-    for (i = held; i < ncat; i++) { a = cat[i]; a.p[1] -= a.up; one(dprog, &a, a.p); }
-    if (held && carried(&eye, &a, &near_)) one(dprog, &a, a.p);
+    for (i = IN_HAND; i < ncat; i++) { a = cat[i]; a.p[1] -= a.up; one(dprog, &a, a.p); }
+    if (IN_HAND && carried(&eye, &a, &near_)) one(dprog, &a, a.p);
 }
 /* in a room: what the lamps, the windows and the fire see of her - her picture turned towards the light - and where she stands */
 int cat_cards(const view_t *v, const float *at, wall_t *out, int most) {
@@ -618,7 +641,7 @@ static void round_one(const view_t *v, int sunny, const cat_t *c, float near_, i
 static float away_of(const view_t *v, float x, float y, float z) { return v->m[6] * x + v->m[7] * y + v->m[8] * z + v->t[2]; }
 static float in_front(const view_t *v, const cat_t *c) {
     float mine = away_of(v, c->p[0], c->p[1], c->p[2]), best = 0; int i; if (inside) return 0;
-    for (i = -2; i < nother; i++) { const float *p = i == -2 ? hero : other[i < 0 ? 0 : i].p, x = i == -1 ? (float)(s32)RD32(DOG_AT) : p[0], z = i == -1 ? (float)(s32)RD32(DOG_AT + 8) : i == -2 ? p[2] : p[1]; float d; if (i == -1 && !pal.drives) continue;
+    for (i = him_here ? -3 : -2; i < nother; i++) { const float *p = i == -3 ? him : i == -2 ? hero : other[i < 0 ? 0 : i].p, x = i == -1 ? (float)(s32)RD32(DOG_AT) : p[0], z = i == -1 ? (float)(s32)RD32(DOG_AT + 8) : i <= -2 ? p[2] : p[1]; float d; if (i == -1 && !pal.drives) continue;
         if (fabsf((x - c->p[0]) * v->m[0] + (z - c->p[2]) * v->m[2]) > 230 || hypotf(x - c->p[0], z - c->p[2]) > 420) continue; d = away_of(v, x, c->p[1], z); if (mine < d - 8 && mine - 60 > d - 270 && (!best || d - 270 < best)) best = d - 270; }
     return best > v->h * .5f ? best : 0;
 }
@@ -632,8 +655,8 @@ static void furnish(const view_t *v, const float *sun) {        /* her things in
     }
 }
 void cat_draw(const view_t *v, int sunny) {
-    static const float still[3] = { -.60f, -.75f, -.28f }; const float *sun = sunny ? sun_dir : still; float who[MOST + 1][8], near_ = 0; cat_t a; int i, n = 0, arm; card[0] = v->m[0]; card[1] = v->m[2]; if (!init()) return; arm = held && carried(v, &a, &near_); if (inside) { furnish(v, still); goto her; }
-    for (i = held; i < ncat; i++) if (!sunny || port_catshape) { float *w = who[n++]; memcpy(w, cat[i].p, 12); w[1] -= 20; w[3] = cat[i].face; w[4] = 95; w[5] = 50; w[6] = w[7] = 1; }
+    static const float still[3] = { -.60f, -.75f, -.28f }; const float *sun = sunny ? sun_dir : still; float who[MOST + 1][8], near_ = 0; cat_t a; int i, n = 0, arm; card[0] = v->m[0]; card[1] = v->m[2]; if (!init()) return; arm = IN_HAND && carried(v, &a, &near_); if (inside) { furnish(v, still); goto her; }
+    for (i = IN_HAND; i < ncat; i++) if (!sunny || port_catshape) { float *w = who[n++]; memcpy(w, cat[i].p, 12); w[1] -= 20; w[3] = cat[i].face; w[4] = 95; w[5] = 50; w[6] = w[7] = 1; }
     if (!sunny) { float *w = who[n++]; w[0] = BOWLX; w[1] = ground(BOWLX, BOWLZ) - 10; w[2] = BOWLZ; w[3] = 0; w[4] = w[5] = 52; w[6] = w[7] = 1; }
     if (n) wings_shadows(v, sunny, (const float (*)[8])who, n);
     gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL); gl.BindVertexArray(vao);
@@ -642,11 +665,11 @@ void cat_draw(const view_t *v, int sunny) {
     { float z = v->m[6] * BOWLX + v->m[8] * BOWLZ + v->t[2]; if (z > v->h * .5f) bowl(bprog); }
 her:
     gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL); gl.BindVertexArray(vao);
-    if (port_catshape) { for (i = held; i < ncat; i++) round_one(v, sunny, &cat[i], in_front(v, &cat[i]), 0); if (arm) round_one(v, sunny, &a, near_, 1); return; }
+    if (port_catshape) { for (i = IN_HAND; i < ncat; i++) round_one(v, sunny, &cat[i], in_front(v, &cat[i]), 0); if (arm) round_one(v, sunny, &a, near_, 1); return; }
     gl.UseProgram(prog); gl.UniformMatrix3fv(gl.GetUniformLocation(prog, "u_r"), 1, 1, v->m); gl.Uniform3f(gl.GetUniformLocation(prog, "u_t"), v->t[0], v->t[1], v->t[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_p"), v->ox, v->oy, v->h); gl.Uniform1f(gl.GetUniformLocation(prog, "u_near"), 0);
     if (sunny) sun_uniforms(prog); else gl.Uniform4f(gl.GetUniformLocation(prog, "u_sunk"), 0, 1, 1, 1);
     gl.ActiveTexture(GL_TEXTURE0); gl.BindTexture(GL_TEXTURE_2D, tex); gl.BindVertexArray(vao);
-    for (i = held; i < ncat; i++) {
+    for (i = IN_HAND; i < ncat; i++) {
         float z = v->m[6] * cat[i].p[0] + v->m[7] * cat[i].p[1] + v->m[8] * cat[i].p[2] + v->t[2]; if (z < v->h * .5f || cat[i].shown < .02f) continue; a = cat[i]; a.p[1] -= a.up;
         gl.Uniform1f(gl.GetUniformLocation(prog, "u_shown"), a.shown < 1 ? a.shown : 0); if (a.shown < 1) { gl.Enable(GL_BLEND); gl.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD); gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE); } gl.Uniform1f(gl.GetUniformLocation(prog, "u_near"), in_front(v, &a)); one(prog, &a, a.p); gl.Uniform1f(gl.GetUniformLocation(prog, "u_near"), 0); gl.Disable(GL_BLEND); gl.Uniform1f(gl.GetUniformLocation(prog, "u_shown"), 0);
     }

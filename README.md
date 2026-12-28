@@ -1,6 +1,6 @@
 # Harvest Moon: Back to Nature — PC native
 
-Harvest Moon: Back to Nature (PlayStation, USA, 2000, SLUS-01115) running as a native 64-bit Windows program, with a new look: grass, trees, water, weather, light, wildlife and a cat.
+Harvest Moon: Back to Nature (PlayStation, USA, 2000, SLUS-01115) running as a native 64-bit Windows program, with a new look: grass, trees, water, weather, light, wildlife and a cat, and with co-op for two players, on one PC or online.
 The game's own code is translated to C ahead of time and compiled into `hmbtn.exe`; the console's libraries, graphics, sound and controller are replaced by PC code. It doesn't use an emulator.
 **Every new thing can be [switched off](#switching-things-off)**, one by one or all together, down to the picture of the console.
 No game data is included: you supply your own copy of the disc.
@@ -9,12 +9,18 @@ https://github.com/user-attachments/assets/dce13ec0-3cff-4267-8804-efac8457a4ec
 
 [The trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Trailer.mp4) (100 MB)
 
+**Co-op for two (work in progress):**
+
+https://github.com/user-attachments/assets/f2d28139-1ba1-4a13-86e1-4b06ce080a72
+
+[The co-op trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Co-op-Trailer.mp4) (105 MB)
+
 | | |
 |---|---|
 | ![The farm in spring](docs/spring.jpg) | ![Summer at the lake](docs/summer.jpg) |
 | ![Autumn in the village](docs/autumn.jpg) | ![A winter evening](docs/winter.jpg) |
 
-Features: grass, flowers, trees and crops that move in the wind; clear water with fish, water lilies and a real waterfall; rain with puddles, storms with lightning, fog, dew, frost, deep snow, blizzards and rainbows; a sun that follows the clock with real shadows, moonlight, street lamps and lit rooms; birds, swallows, seagulls, butterflies, fireflies, rabbits, squirrels and ducks; a cat to feed, stroke and carry; sounds of nature and footsteps; widescreen up to 21:9; 1x, 2x or 4x resolution; any controller or the keyboard. The people, the animals of the farm, the houses, the text and the menus are the game's own.
+Features: grass, flowers, trees and crops that move in the wind; clear water with fish, water lilies and a real waterfall; rain with puddles, storms with lightning, fog, dew, frost, deep snow, blizzards and rainbows; a sun that follows the clock with real shadows, moonlight, street lamps and lit rooms; birds, swallows, seagulls, butterflies, fireflies, rabbits, squirrels and ducks; a cat to feed, stroke and carry; sounds of nature and footsteps; widescreen up to 21:9; 1x, 2x or 4x resolution; any controller or the keyboard; [co-op for two (work in progress)](#co-op-for-two-work-in-progress). The people, the animals of the farm, the houses, the text and the menus are the game's own.
 
 ## Install
 
@@ -28,9 +34,30 @@ Silent install: `Harvest-Moon-Back-to-Nature-PC-Native-Setup.exe /VERYSILENT /GA
 
 The new look needs a graphics card with OpenGL 4.5. Without one the game runs with the original picture.
 
+## Co-op for two (work in progress)
+
+Two players share one farm: the fields, the animals, the money and the calendar. Each has a bag, tools, friendships and a house of his own, and each can marry and have a child. You can work side by side or go separate ways, one in the mine and the other in town.
+
+- **Together:** fish, hand each other things, use the hot spring, watch story scenes when you are in the same place, and go to the festivals. In the swimming race, the cooking contest and the dog and horse races you play against each other, in the tomato festival on the same team.
+- **The night** comes when both are in bed.
+- **Where is the other one?** Press Select: the map shows both of you.
+- Player 2 wears a red cap.
+
+**On one PC:** load your farm, press **F1**, open the page **Co-op** and switch on **Play with a second player**. A second game opens beside yours. With two controllers each player has one; with one, player 2 has it and player 1 uses the keyboard.
+
+**Online:** both need the same version of this port, and each needs their own copy of the game. Press **F1** and open the page **Online**.
+
+| | |
+|---|---|
+| Same home network, or a network such as Radmin VPN | The host presses **Invite**. The friend sees the farm in the list and presses **Join**, and the host presses **Let in** |
+| Over the internet | The host presses **Invite**, then **Copy**, and sends the code to the friend. The friend copies it and presses **Join** |
+| The friend cannot get in | The friend sends back the reply code from the same page, and the host copies it and presses **Paste**. If that does not help either, use Radmin VPN |
+
+The invite code contains your internet address, so give it only to your friend. The farm is saved on the host's PC, with everything player 2 owns there; when the same farm is opened again, player 2 goes on from there. Save your own farm before you join a friend.
+
 ## Switching things off
 
-Press **F1** while you play, or click **Video settings** on top of the window. The window has a page each for the picture, plants, weather, water, light, animals, details and sounds.
+Press **F1** while you play, or click **Video settings** on top of the window. The window has a page each for the picture, plants, weather, water, light, animals, details and sounds, and two for playing together: co-op and online.
 
 | | |
 |---|---|
@@ -57,6 +84,8 @@ Press **F1** while you play, or click **Video settings** on top of the window. T
 | Animals | Butterflies, birds, seagulls, swallows, small animals, fireflies, and the cat with all she does |
 | Details | Muddy footprints, beach sand, smoke, steam, breath in the cold |
 | Sounds | Nature, footsteps, thunder, blizzard wind, the cat and more, each with its own volume |
+| Co-op | The second player, bumping into each other, giving each other things, both faces on the map, the note about what the other one picks up |
+| Online | Finding farms nearby, opening the router, smooth movement, the ping, the connection report |
 
 What each switch does, and its name in `hmbtn.ini`: **[docs/SETTINGS.md](docs/SETTINGS.md)**.
 
@@ -115,10 +144,12 @@ The generated C in `src/gen/` is made from the game's program, so it is not in t
 | `src/port/menu.c`, `amount.c` | The Video settings window, switches and sliders |
 | `src/port/grass.c`, `tree.c`, `water.c`, `rain.c`, `snow.c`, `sun.c`, `rooms.c`, `cat.c` … | One file for each new thing |
 | `tools/apple_tree.py`, `world_trees.py`, `crops.py`, `wild.py`, `catch.py`, `leap.py` | The programs that grow the trees, crops, finds and fish |
+| `src/port/second.c`, `link.c`, `share.c`, `coop.c`, `scene.c` … | Co-op: the second game, the wire between the two, what they share, the other player in the picture, story scenes together |
+| `src/port/net.c`, `netdoor.c`, `online.c` | Online play |
 | `installer/harvest-moon.iss` | The Windows installer |
 
 - The new plants, stones and fish keep the shape, size and colours of the game's own, so everything is still where and what it was.
-- The new look only reads the game (where he stands, the hour, the season, the weather); the rules, people and events are untouched. The cat and her basket are the one addition to play.
+- The new look only reads the game (where he stands, the hour, the season, the weather); the rules, people and events are untouched. The cat with her basket and co-op are the only additions to play; without a second player the game is the same as before.
 - `hmbtn.log` next to the exe records what the program did.
 
 ## Testing
