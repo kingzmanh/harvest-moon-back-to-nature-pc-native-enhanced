@@ -20,6 +20,7 @@ int port_soil = 1;
 #define ROWS 25
 #define COLS 45
 #define SOIL 0x167                  /* bare; + 1 hoed, + 2 watered, + 3 sown, + 4 sown and watered */
+#define WET_TIME 0.40f              /* seconds from the first spots to a square that is wet all over */
 #define FINE 1024                   /* the clods: a picture of 800 x 800 of the world's units */
 void o11_800d759c_orig(void); void o11_8011e1e8_orig(void); void o11_800d78d0(void); void o11_8011e45c(void);
 
@@ -66,6 +67,9 @@ NOISE_GLSL
 "  float x = m.x + 46.0 * (g.x - 0.35) + 9.2 * sin(m.y * 0.021 + off.x * 40.0), ridge = 0.5 - 0.5 * cos(x * 0.05478); ridge = ridge * ridge * (1.0 - ridge) + ridge * ridge; float side = smoothstep(0.0, -24.0, d);\n"
 "  return side * (mix(-8.0, 9.0, ridge) * (0.85 + 0.45 * g.y) + (0.55 + 0.45 * ridge) * mix(17.0, 13.0, q_.y) * f.x * mix(1.0, 0.8, smoothstep(0.0, 1.0, abs(m.y) / 190.0)));\n"
 "}\n"
+/* the drops from the can: 25 dark spots, each comes at a moment of its own, grows into the earth around it and meets the others; t: 0 .. 1 */
+"float drops(vec2 m, float t, float rough) { float w = 0.0; ivec2 i = ivec2(floor((m + 181.0) / 72.4)); for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { ivec2 n = i + ivec2(a, b); if (n.x < 0 || n.y < 0 || n.x > 4 || n.y > 4) continue; vec4 r = cell(at_ * 5 + n, 41u); float s = 0.45 * r.z; if (t <= s) continue;\n"
+"  float g = (t - s) / (1.0 - s), R = mix(17.0 + 12.0 * r.w, 92.0, g * g); w = max(w, smoothstep(R + 5.0, R - 5.0, length(m + 181.0 - (vec2(n) + 0.16 + 0.68 * r.xy) * 72.4) + rough)); } return w; }\n"
 "float seeds(vec2 m, out float way, out float who) { float best = -9.0; way = 0.0; who = 0.0; for (int k = 0; k < 4; k++) { vec4 r = cell(at_ * 4 + ivec2(k, 0), 31u); vec2 c = vec2(k < 2 ? -64.0 : 50.0, (k & 1) == 0 ? -84.0 : 84.0) + 26.0 * (r.xy - 0.5); if (length(m - c) > 40.0) continue;\n"
 "  for (int i = 0; i < 7; i++) { vec4 e = cell(at_ * 4 + ivec2(k, i), 32u); vec2 u = m - c - 40.0 * (e.xy - 0.5) - vec2(float(i % 2) * 7.0 - 3.5, float(i / 2) * 7.0 - 7.0); float t = e.z * 6.283; u = vec2(u.x * cos(t) + u.y * sin(t), u.y * cos(t) - u.x * sin(t)) / vec2(10.5, 7.4); float l = 1.0 - dot(u, u); if (l > best) { best = l; way = t; who = e.w; } } } return best; }\n"
 "void main() {\n"
@@ -77,7 +81,7 @@ NOISE_GLSL
 "  for (i = 0; i < 4; i++) { float c = 0.5 * (a + b); if (high(w.xz + run * c) >= c) b = c; else a = c; }\n"
 "  vec2 p = w.xz + run * b; if (!look(p)) discard; vec2 m = local(p); vec4 f = fine(p, lod_), g = fine(p * 0.37 + 90.0, 4.0), wide = fine(p, 5.0); float in_ = edge(m, f, g), much = smoothstep(2.0, -9.0, in_); if (much <= 0.0) discard;\n"
 "  float e = max(1.6, dot_ * 0.7), h0 = high(p); vec3 n = normalize(vec3(high(p + vec2(e, 0.0)) - h0, -e, high(p + vec2(0.0, e)) - h0)); look(p);\n"
-"  float wet = q_.y >= 1.0 ? 1.0 : smoothstep(0.0, 0.30, q_.y * 1.45 - 0.85 * wide.x - 0.0016 * length(m)), gloss = q_.z * wet;\n"      /* it spreads in spots */
+"  float wet = q_.y >= 1.0 ? 1.0 : q_.y <= 0.0 ? 0.0 : drops(m, q_.y, 20.0 * (f.x - 0.30) + 26.0 * (wide.x - 0.35)), gloss = q_.z * wet;\n"      /* spots that grow and join */
 "  vec3 L = normalize(u_sunny), E = normalize(-view); float flat_ = max(-L.y, 0.50), sun = u_day.x * (1.0 - 0.75 * u_day.y), mild = clamp(-L.y / 0.75, 0.30, 1.0);\n"
 "  float dim = 0.0; { vec2 way = L.xz / max(-L.y, 0.30); for (i = 1; i <= 7; i++) { float t = float(i) * 3.4; dim = max(dim, (high(p + way * t) - h0 - t) / (2.0 + 0.9 * float(i))); } look(p); dim = clamp(dim, 0.0, 1.0); }\n"
 /* colour: dry crumbs on top, damp earth in the furrows; wet earth is darker and redder */
@@ -145,7 +149,7 @@ static int step(float (*q)[4]) {        /* what the game says of every square; h
         if (wet > 0 && (s->kind != 2 && s->kind != 4)) { s->since = snap ? (s->day == day ? minute : 360) : minute; s->day = day; }
         if (wet > 0 && s->day != day) { s->day = day; s->since = minute < 360 ? minute : 360; }
         s->kind = (u8)k; if (snap) { s->hoed = hoed; s->wet = wet; }
-        s->hoed = hoed > 0 ? fminf(1, s->hoed + t / 0.30f) : 0; s->wet = wet > 0 ? fminf(1, s->wet + t / 0.90f) : fmaxf(0, s->wet - t / 2);
+        s->hoed = hoed > 0 ? fminf(1, s->hoed + t / 0.30f) : 0; s->wet = wet > 0 ? fminf(1, fmaxf(s->wet, 0.14f) + t / WET_TIME) : fmaxf(0, s->wet - t / 2);
         shine = rain ? 1 : expf(-(float)(minute >= s->since ? minute - s->since : minute + 1440 - s->since) / 110.0f);      /* two hours, and most of the shine is gone */
         q[i][0] = s->hoed; q[i][1] = s->wet < 1 ? s->wet : 0.80f + 0.20f * shine; q[i][2] = shine; q[i][3] = k >= 3 && (code >= SOIL || RD8(a + 4) < 2) ? 1.0f : 0.0f; if (s->wet >= 1) q[i][1] = 1; n += k != 0;
     }

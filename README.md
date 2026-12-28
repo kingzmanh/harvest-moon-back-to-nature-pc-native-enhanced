@@ -11,9 +11,9 @@ https://github.com/user-attachments/assets/dce13ec0-3cff-4267-8804-efac8457a4ec
 
 **Co-op for two (work in progress):**
 
-https://github.com/user-attachments/assets/f2d28139-1ba1-4a13-86e1-4b06ce080a72
+https://github.com/user-attachments/assets/8d01f38f-62d6-4509-8faf-59736ad65a9e
 
-[The co-op trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced-online/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Co-op-Trailer.mp4) (105 MB)
+[The co-op trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced-online/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Co-op-Trailer.mp4) (107 MB)
 
 | | |
 |---|---|

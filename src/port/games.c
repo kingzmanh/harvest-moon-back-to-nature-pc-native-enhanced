@@ -189,7 +189,7 @@ enum { SW_LANE = -1756, SW_FIRST = 164, SW_GOAL = 3680, SW_DONE = 8 };
 #define SW_VIEW 0x800A03A4u         /* what the camera looks at: x, y, z */
 #define SPLASH 0x800BCD21u
 #define SPLASH_AT 0x800BCD48u
-void o25_800b82b4_orig(void); void o25_800b860c_orig(void); void o25_800b8728_orig(void); void o25_800b9208_orig(void); void o25_800b941c_orig(void); void o25_800b9b28_orig(void); void o25_800b8478_orig(void); void o25_800b83a0_orig(void); void o25_800b81f4_orig(void); void o25_800ba9f4_orig(void);
+void o25_800b82b4_orig(void); void o25_800b860c_orig(void); void o25_800b8728_orig(void); void o25_800b9208_orig(void); void o25_800b941c_orig(void); void o25_800b9b28_orig(void); void o25_800b8478_orig(void); void o25_800b83a0_orig(void); void o25_800b81f4_orig(void); void o25_800ba9f4_orig(void); void o25_800b9d4c_orig(void);
 void o25_800b8848(void); void o25_800b8df4(void); void o25_800b9b28(void); void o25_800b9b00(void); void o25_800b93e4(void); void o25_800bb970(void);
 static struct { u8 r[120]; s16 idle, hint, voice; } he;        /* the other swimmer */
 static int he_draws;
@@ -203,13 +203,14 @@ static void sw_place(int start) {   /* the first player where the game puts him,
     z = start ? SW_FIRST : SW_LANE; WR16(SW_ME + 20, i ? z : SW_FIRST); z = i ? SW_FIRST : z; memcpy(he.r + 20, &z, 2);
     if (start) { s16 x = -1850; if (i) WR16(SW_ME + 16, x); else memcpy(he.r + 16, &x, 2); }        /* on the sand: where there is room */
 }
-/* tests: somebody who swims well (1) or badly (2) */
+/* tests: somebody who swims well (1), badly (2), or never rests (3) */
 static int bot(void) { static int b = -1; if (b < 0) b = getenv("HMBTN_BOT") ? atoi(getenv("HMBTN_BOT")) : 0; return b; }
 static u32 to_bot(void), do_bot(void), ho_bot(void);
 static int bot_(void) {
     static int rest; static u32 last; if (!bot()) return -1;
     my_pad[0] = 0; my_pad[1] &= START; last++;
-    if (game == 5) { s32 p = (s32)RD32(SW_ME + 12); if (p < (bot() == 1 ? 60000 : 90000)) rest = 1; else if (p > (bot() == 1 ? 90000 : 190000)) rest = 0; if (rest) my_pad[0] = TRIANGLE; else if (last & 1) my_pad[0] = CROSS, my_pad[1] |= CROSS; }
+    if (game == 5 && bot() == 3) { if (last & 1) my_pad[0] = CROSS, my_pad[1] |= CROSS; }        /* until he has no strength left */
+    else if (game == 5) { s32 p = (s32)RD32(SW_ME + 12); if (p < (bot() == 1 ? 60000 : 90000)) rest = 1; else if (p > (bot() == 1 ? 90000 : 190000)) rest = 0; if (rest) my_pad[0] = TRIANGLE; else if (last & 1) my_pad[0] = CROSS, my_pad[1] |= CROSS; }
     if (game == 3) my_pad[1] |= to_bot();
     if (game == 4) { my_pad[0] = do_bot(); }
     if (game == 1) my_pad[1] |= ho_bot();
@@ -232,7 +233,7 @@ OVL_HOOK(25, 800b8728, mg5_race_frame) {
         if ((RD32(SW + 4) == 1) == stops && !over_) {        /* it runs: his part first, without a sound */
             flag = RD8(SPLASH); memcpy(at_, mem(SPLASH_AT), 8); sw_change(); pads(his_pad); games_quiet = 1;
             call(o25_800b8848, 0, 0, 0); { s16 t = (s16)RD16(SW_ME + 4); if (t > 0) WR16(SW_ME + 4, t - 1); } call(o25_800b8df4, SW_ME, 0, 0);
-            games_quiet = 0; sw_change(); WR8(SPLASH, flag); memcpy(mem(SPLASH_AT), at_, 8);
+            games_quiet = 0; sw_change(); if (flag) { WR8(SPLASH, flag); memcpy(mem(SPLASH_AT), at_, 8); }        /* a fish jumps behind him who has no strength left: behind him too, when none is in the air */
         }
         pads(my_pad); { u32 p = RD32(PADS); WR32(p + 8, (my_pad[1] & ~(u32)START) | (stops ? START : 0)); }
     }
@@ -260,6 +261,11 @@ OVL_HOOK(25, 800b9208, mg5_check_finish) {
 OVL_HOOK(25, 800b941c, mg5_draw_racers) {
     o25_800b941c_orig();
     if (games_on(5) && !over_ && (he.r[44] | he.r[45] | he.r[46])) { swap_(SW_ME, he.r, 120); he_draws = 1; call(o25_800b9b28, SW_ME, 0, 0); he_draws = 0; swap_(SW_ME, he.r, 120); }
+}
+/* the face over a swimmer says how much strength he has left; the game draws it over the first place only */
+OVL_HOOK(25, 800b9d4c, mg5_draw_rank) {
+    o25_800b9d4c_orig();
+    if (games_on(5) && !over_ && (he.r[44] | he.r[45] | he.r[46])) { swap_(SW_ME, he.r, 120); call(o25_800b9d4c_orig, 0, 0, 0); swap_(SW_ME, he.r, 120); }
 }
 OVL_HOOK(25, 800b9b28, mg5_racer_draw_anim) {
     u32 from = paper(); int second = A0 == SW_ME && link_role && (link_role == 2) != he_draws;
@@ -504,11 +510,20 @@ OVL_HOOK(17, 800b9784, mg1_pace_course) {     /* everybody looks at his own hors
     memcpy(k, mem(HO_E(HO_1) + 2), 18); memcpy(mem(HO_E(HO_1) + 2), mem(HO_E(m) + 2), 18); o17_800b9784_orig(); memcpy(mem(HO_E(HO_1) + 2), k, 18);
 }
 OVL_HOOK(17, 800baef0, mg1_update_anim_mode) { int m = ho_mine(); u32 k = RD16(HO_E(HO_1) + 2); if (m != HO_1) WR16(HO_E(HO_1) + 2, RD16(HO_E(m) + 2)); o17_800baef0_orig(); WR16(HO_E(HO_1) + 2, k); }        /* and at his own horse's strength */
+/* the heart over a horse says how much strength it has left; the game draws it over one's own horse only: here over the other player's */
+static void ho_face(u32 e, u32 view, int still) {
+    static u8 his[48]; static u32 of; u32 obj = HO + 652, slot = RD32(e + 20); int k = (s16)RD16(e + 2), x = (s16)(160 - (s32)(RD32(e + 16) - view) / 4096), y = (s16)RD16(slot); cpu_t keep = cpu;
+    if (of != visit + 1) { of = visit + 1; memcpy(his, mem(obj), 48); }
+    k = k >= 170 ? 0 : k < 3 ? 2 : 1; swap_(obj, his, 48); if (RD8(obj + 4) != k) call(f_80015840, obj, (u32)k, 0);
+    SP -= 40; A0 = RD32(RD32(0x8005E3C0u) + 216) + 16; A1 = obj; x = (s16)(x - 56); y = (s16)(y - 56);
+    if (still) { A2 = RD8(obj + 4); A3 = RD8(obj + 5); WR32(SP + 16, (u32)x); WR32(SP + 20, (u32)y); f_80015ee8(); } else { A2 = (u32)x; A3 = (u32)y; f_80015bf0(); }
+    cpu = keep; swap_(obj, his, 48);
+}
 static void ho_draw(void (*fn)(void)) {
     u32 e = A0, a = HO_E(HO_1), b = HO_E(HO_2), from, slot, kind; int i = e == a ? HO_1 : e == b ? HO_2 : -1, fl; if (i < 0 || !(ho_on() || ho_ran)) { fn(); return; }
     if (i == HO_2 && (RD32(b + 32 + 20) != RD32(a + 32 + 20) || RD16(b + 32 + 16) != RD16(a + 32 + 16) || RD16(b + 32 + 12) != RD16(a + 32 + 12))) memcpy(mem(b + 32), mem(a + 32), 48);
     fl = RD8(e); slot = RD32(e + 20); kind = RD16(slot + 2); WR16(slot + 2, 0); WR8(e, i == ho_mine());
-    from = paper(); fn(); if (i == HO_2) dress(from, 1); WR16(slot + 2, kind); WR8(e, fl);
+    { u32 view = A1; from = paper(); fn(); if (i == HO_2) dress(from, 1); if (i != ho_mine()) ho_face(e, view, fn == o17_800bad9c_orig); } WR16(slot + 2, kind); WR8(e, fl);
 }
 OVL_HOOK(17, 800bac24, mg1_draw_entry) { ho_draw(o17_800bac24_orig); }
 OVL_HOOK(17, 800bad9c, mg1_draw_entry_plain) { ho_draw(o17_800bad9c_orig); }
