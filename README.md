@@ -7,13 +7,13 @@ No game data is included: you supply your own copy of the disc.
 
 https://github.com/user-attachments/assets/dce13ec0-3cff-4267-8804-efac8457a4ec
 
-[The trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Trailer.mp4) (100 MB)
+[The trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced-online/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Trailer.mp4) (100 MB)
 
 **Co-op for two (work in progress):**
 
 https://github.com/user-attachments/assets/f2d28139-1ba1-4a13-86e1-4b06ce080a72
 
-[The co-op trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Co-op-Trailer.mp4) (105 MB)
+[The co-op trailer in full quality](https://github.com/kingzmanh/harvest-moon-back-to-nature-pc-native-enhanced-online/releases/download/v1.0/Harvest-Moon-Back-to-Nature-PC-Native-Co-op-Trailer.mp4) (105 MB)
 
 | | |
 |---|---|
