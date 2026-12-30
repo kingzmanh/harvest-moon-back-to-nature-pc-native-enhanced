@@ -182,7 +182,8 @@ static u32 heart; static int pals_lead(void);
 
 
 int cat_bowl(float at[2]) { at[0] = OUTX; at[1] = OUTZ; return yard(); }
-static int open_ground(float x, float z, float level) { float q[3]; if (inside) return house_free(x, z); return wings_spot(x, z, q) && fabsf(ground(x, z) - level) <= 60 && !weeds_at(x, z, 120) && !wild_at(x, z, 90) && !crops_at(x, z, 100); }
+static int fenced(float x, float z) { return on_farm() && (x < -8280 || x > 13880 || z > 5880); }        /* she stays inside the farm's fence */
+static int open_ground(float x, float z, float level) { float q[3]; if (inside) return house_free(x, z); return !fenced(x, z) && wings_spot(x, z, q) && fabsf(ground(x, z) - level) <= 60 && !weeds_at(x, z, 120) && !wild_at(x, z, 90) && !crops_at(x, z, 100); }
 static int free_at(float x, float z, float level) {
     int i; if (near_man(x, z) < (trust() ? 120 : 190)) return 0;
     for (i = 0; i < nother; i++) if (hypotf(x - other[i].p[0], z - other[i].p[1]) < 190) return 0;
