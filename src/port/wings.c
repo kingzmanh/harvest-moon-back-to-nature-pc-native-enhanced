@@ -610,7 +610,7 @@ static void camera(GLuint p, const view_t *v, const float *s) {
     gl.Uniform3f(gl.GetUniformLocation(p, "u_sunny"), s[0], s[1], s[2]);
 }
 static void shadow(const float *p, float face, float a, float b, float c, float e, const float *s, float much) {
-    float g[2] = { p[0], p[2] }, y = p[1], up; int k;
+    float g[2] = { p[0], p[2] }, y = p[1], up; int k; if (wings_shade == 2) return;
     for (k = 0; k < 3; k++) { y = floor_at(g[0], g[1]); up = fmaxf(y - p[1], 0) / fmaxf(-s[1], 0.2f); g[0] = p[0] - s[0] * up; g[1] = p[2] - s[2] * up; }
     gl.Uniform4f(gl.GetUniformLocation(sprog, "u_spot"), g[0], y - 2, g[1], 1.5f * fmaxf(a, fmaxf(b, c)) + 14 + up * 0.09f); gl.Uniform4f(gl.GetUniformLocation(sprog, "u_who"), p[0], p[1], p[2], face); gl.Uniform4f(gl.GetUniformLocation(sprog, "u_form"), a, b, fmaxf(c, 1), fmaxf(e, 1)); gl.Uniform1f(gl.GetUniformLocation(sprog, "u_much"), much);
     gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -627,8 +627,9 @@ void wings_box(float b[4]) { b[0] = land.x; b[1] = land.z; b[2] = land.x + land.
 int wings_grass(float x, float z) { int c = cell(x, z); return c >= 0 && land.kind[c] == 2; }
 int wings_spot(float x, float z, float *q) { int c = cell(x, z); if (c < 0 || !land.kind[c] || in_spring(x, z) || stones_at(x, z, 120) || apples_at(x, z, 120)) return 0; q[0] = x; q[1] = floor_at(x, z); q[2] = z; return 1; }
 float wings_top(float x, float z) { return top_at(x, z); }
+int wings_shade;
 void wings_shadows(const view_t *v, int sunny, const float (*w)[8], int n) {
-    static const float still[3] = { -0.60f, -0.75f, -0.28f }; const float *s = sunny ? sun_dir : still; float much = sunny ? 0.25f + 0.60f * clampf(sun_power * 1.3f, 0, 1) : 0.40f; int i; if (!land.w || !init()) return; if (RD16(WEATHER)) much *= 0.4f;
+    static const float still[3] = { -0.60f, -0.75f, -0.28f }; const float *s = sunny ? sun_dir : still; float much = sunny ? 0.25f + 0.60f * clampf(sun_power * 1.3f, 0, 1) : 0.40f; int i; if (wings_shade == 2 || !land.w || !init()) return; if (RD16(WEATHER)) much *= 0.4f;
     shadows_begin(v, s, sunny); for (i = 0; i < n; i++) shadow(w[i], w[i][3], w[i][4], w[i][5], w[i][6], w[i][7], s, much);
     gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL);
 }
@@ -640,7 +641,7 @@ void wings_draw(const view_t *v, int sunny, int trees) {
     if (port_butterflies) for (i = 0; i < nflies; i++) { const fly_t *f = &fly[i]; if (!f->alive || !in_view(f->p, 60)) continue; any = 1; if (in_view(f->p, 12)) bend_fly(f); shadow(f->p, f->face, f->size * 0.36f, f->size * 0.07f, f->size * 0.92f * fmaxf(cosf(f->wing), 0.06f), f->size * 0.48f, s, much * 0.8f); }
     if (port_birds) for (i = 0; i < BIRDS; i++) { const bird_t *b = &bird[i]; float n = b->size * LONG, q[3] = { b->p[0], b->p[1] - n * 0.12f, b->p[2] }; if (b->state == GONE) continue; if (in_view(b->p, 20)) bend_bird(b); if (b->state != BRANCH && in_view(b->p, 160)) shadow(q, b->face, n * 0.52f, n * 0.17f, b->state == FLIES_ && b->fold < 0.5f ? n * 0.75f * fmaxf(cosf(b->wing), 0.2f) : 1, n * 0.19f, s, much); }
     gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL); (void)any;
-    if (!nout) return;
+    if (!nout || wings_shade == 1) return;
     gl.BindVertexArray(vao); gl.BindBuffer(GL_ARRAY_BUFFER, vbo); gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof *out * nout, out, GL_STREAM_DRAW);
     camera(prog, v, s); gl.Uniform3f(gl.GetUniformLocation(prog, "u_eye"), v->m[6], v->m[7], v->m[8]);
     if (sunny) sun_uniforms(prog); else gl.Uniform4f(gl.GetUniformLocation(prog, "u_sunk"), 0, 1, 1, 1);

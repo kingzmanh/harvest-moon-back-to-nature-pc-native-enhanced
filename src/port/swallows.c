@@ -11,6 +11,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "swallows.h"
+#include "wings.h"
 #include "mirror.h"
 #include "gulls.h"
 #include "critters.h"
@@ -506,6 +507,7 @@ void swallows_draw(const view_t *v, int sunny) {
         memcpy(w, b->p, 12); w[3] = b->face; w[4] = b->size * .42f; w[5] = b->size * .09f; w[6] = b->size * .88f * open * fmaxf(cosf(b->flap * .7f * sinf(b->beat)), .3f) * fmaxf(cosf(b->roll), .3f); w[7] = b->size * .12f; n++;
     }
     if (n) wings_shadows(v, sunny, (const float (*)[8])who, n);
+    if (wings_shade == 1) return;
     if (!nout) return;
     gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL);
     gl.BindVertexArray(vao); gl.BindBuffer(GL_ARRAY_BUFFER, vbo); gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof *out * nout, out, GL_STREAM_DRAW);

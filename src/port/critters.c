@@ -439,7 +439,6 @@ SUN_GLSL
 "  vec4 r[3] = vec4[3](vec4(0.0), vec4(0.0), vec4(0.0)); for (int i = 0; i < 4; i++) { int b = int(bone[i] + 0.5) * 3; for (int j = 0; j < 3; j++) r[j] += u_bone[b + j] * much[i]; }\n"
 "  float coat = float(gl_InstanceID) / max(u_coats, 1.0), fur = col.a * 255.0 / 2000.0; vec3 p = pos + (nrm + vec3(-0.75, -0.25, 0.0) * coat) * fur * coat;\n"      /* the hair lies backwards */
 "  vec3 w = vec3(dot(r[0], vec4(p, 1.0)), dot(r[1], vec4(p, 1.0)), dot(r[2], vec4(p, 1.0))), n = normalize(vec3(dot(r[0].xyz, nrm), dot(r[1].xyz, nrm), dot(r[2].xyz, nrm)));\n"
-"  if (fur <= 0.0 && gl_InstanceID > 0) { gl_Position = vec4(0.0); return; }\n"
 "  f_dry = u_flip.y > 0.0 ? u_flip.x - w.y : 1.0; if (u_flip.y > 0.0) w.y = 2.0 * u_flip.x - w.y;\n"        /* its mirror image: upside down below the water */
 "  vec3 v = u_r * w + u_t; gl_Position = vec4((u_p.xy * v.z + v.xy * u_p.z) / vec2(512.0, 256.0) - v.z, u_near > 0.0 ? 4.0 * v.z / (u_near + 0.02 * (v.z - (u_r * u_floor + u_t).z)) : 4.0, v.z);\n"
 "  f_open = 1.0 - (u_sunk.x > 0.5 ? max(sun_shadow(u_floor, vec3(0.0), u_own.y * 6.0, 5), 0.0) : 0.0); f_light = u_sunk.x > 0.5 ? mix(u_dark, u_lit, f_open) : vec3(1.0);\n"
@@ -451,7 +450,7 @@ static const char *FS =
 "float h3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\n"
 "float noise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }\n"
 "void main() {\n"
-"  if (f_dry < 0.0) discard;\n"
+"  if (f_dry < 0.0 || (f_coat > 0.0 && f_col.a < 0.002)) discard;\n"        /* no hair on the bare skin, its eyes, its spines */
 "  vec3 c = f_col.rgb, n = normalize(f_n), r = f_rest; float gloss = f_extra.x / 255.0, tag = f_extra.y / 100.0, a = 0.0, glow = 0.0; vec4 cateye = vec4(0.0); int what = int(f_extra.z / 40.0 + 0.5); bool back = dot(n, u_eye) > 0.0;\n"
 "  if (f_coat > 0.0) { float len = 0.45 + 0.55 * h3(floor(r * vec3(74.0, 92.0, 92.0))); if (f_coat > len) discard; }\n"
 "  if (what == 0) {\n"
@@ -554,6 +553,7 @@ void critters_draw(const view_t *v, int sunny) {
         memcpy(w, b->p, 12); w[1] -= b->size * (b->kind == DRAGONFLY ? 0 : .10f + (b->hop >= 0 && b->kind != FROG ? .25f * sinf(PI * b->hop) * b->amp : 0)); w[3] = b->face; w[4] = b->size * half[b->kind][0] * (1 - .25f * b->stand); w[5] = b->size * half[b->kind][1]; w[6] = b->kind == DRAGONFLY ? b->size * .40f : 1; w[7] = b->kind == DRAGONFLY ? b->size * .10f : 1; n++;
     }
     if (n) wings_shadows(v, sunny, (const float (*)[8])who, n);
+    if (wings_shade == 1) return;
     paint(v, sunny, 0, 0, MOST);
 }
 /* the ducks as the water shows them, on a sheet of their own; where each of them is: x, z, how far around it nothing else is mirrored */

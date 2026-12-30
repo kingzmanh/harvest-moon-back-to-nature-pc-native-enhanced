@@ -5,6 +5,7 @@ extern int port_butterflies, port_birds;    /* hmbtn.ini: 0 none, 1 the farm */
 void wings_ground(int w, int h, float x, float z, float step, const float *height, const u8 *kind, const u8 *wall);      /* the area from above; copied */
 int  wings_ready(void);
 void wings_step(const view_t *v);           /* they live a little */
+extern int wings_shade;                    /* 1: only the shadows are drawn, before the flowers and stones stand on the ground; 2: without them; 0 both at once */
 void wings_draw(const view_t *v, int sunny, int trees);      /* them and their shadows */
 int  wings_fly(int i, float p[3]);          /* where butterfly i is: 0 there is none, 1 it sits, 2 it flies; -1: no more of them */
 void wings_shoo(int i, const float p[3]);   /* somebody has jumped at it from there: up and away */

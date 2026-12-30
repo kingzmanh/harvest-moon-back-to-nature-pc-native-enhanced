@@ -659,6 +659,7 @@ void cat_draw(const view_t *v, int sunny) {
     for (i = IN_HAND; i < ncat; i++) if (!sunny || port_catshape) { float *w = who[n++]; memcpy(w, cat[i].p, 12); w[1] -= 20; w[3] = cat[i].face; w[4] = 95; w[5] = 50; w[6] = w[7] = 1; }
     if (!sunny) { float *w = who[n++]; w[0] = BOWLX; w[1] = ground(BOWLX, BOWLZ) - 10; w[2] = BOWLZ; w[3] = 0; w[4] = w[5] = 52; w[6] = w[7] = 1; }
     if (n) wings_shadows(v, sunny, (const float (*)[8])who, n);
+    if (wings_shade == 1) return;
     gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL); gl.BindVertexArray(vao);
     gl.UseProgram(bprog); gl.UniformMatrix3fv(gl.GetUniformLocation(bprog, "u_r"), 1, 1, v->m); gl.Uniform3f(gl.GetUniformLocation(bprog, "u_t"), v->t[0], v->t[1], v->t[2]); gl.Uniform3f(gl.GetUniformLocation(bprog, "u_p"), v->ox, v->oy, v->h); gl.Uniform3f(gl.GetUniformLocation(bprog, "u_sunny"), sun[0], sun[1], sun[2]); gl.Uniform3f(gl.GetUniformLocation(bprog, "u_eye"), v->m[6], v->m[7], v->m[8]);
     if (sunny) sun_uniforms(bprog); else gl.Uniform4f(gl.GetUniformLocation(bprog, "u_sunk"), 0, 1, 1, 1);

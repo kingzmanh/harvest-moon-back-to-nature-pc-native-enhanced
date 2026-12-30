@@ -101,18 +101,19 @@ void house_start(const house_t *h) { house_view = out_ = asks = 0; want = -1; ho
 
 /* ------------------------------------------------------------ the maps */
 void house_his(void) { want = !house_own(); }        /* a scene goes home with the other one, and I with them: to his house */
-static int goes(void) { return want >= 0 ? want : RD16(AREA_PLACE) == HERE ? house_view : house_own(); }
+static int inside_;                  /* he is on his way in: the game asks once more, and which one it is has been settled */
+static int goes(void) { return inside_ ? house_view : want >= 0 ? want : RD16(AREA_PLACE) == HERE ? house_view : house_own(); }
 static u32 level_of(int v) { return v == house_view ? RD16(LEVEL) : house_two.level; }
 static void with_level(u32 l, void (*f)(void)) { u32 was = RD16(LEVEL); WR16(LEVEL, l); f(); WR16(LEVEL, was); }
 void o11_800dc388_orig(void); void o11_800dd36c_orig(void); void o11_800dc560_orig(void); void o11_800f1f48_orig(void); void o11_80111f88_orig(void); void o11_80111ee0_orig(void); void o11_800cd9a0_orig(void);
 static int is_house(int m) { return m >= HOUSE_MAP && m < HOUSE_MAP + 12; }
-OVL_HOOK(11, 800dc388, scene_resolve_selection) { if (link_role && is_house((int)A0)) { A0 = HOUSE_MAP; with_level(level_of(goes()), o11_800dc388_orig); } else o11_800dc388_orig(); }
+OVL_HOOK(11, 800dc388, scene_resolve_selection) { if (link_role && is_house((int)A0)) { A0 = HOUSE_MAP; with_level(level_of(goes()), o11_800dc388_orig); } else if (link_role && (int)A0 >= 0 && (int)A0 < 24) with_level(level_of(0), o11_800dc388_orig); else o11_800dc388_orig(); }        /* on the farm stands the first player's */
 OVL_HOOK(11, 800dd36c, farm_layout_index) { with_level(level_of(0), o11_800dd36c_orig); }        /* outside stands the first player's */
 OVL_HOOK(11, 800dc560, scene_enter) {
     static const s16 in[3][2] = { { 1377, -842 }, { 3035, -842 }, { 2855, 850 } }; int m = (int)RD32(AREA), v, enters = (int)A0; u32 door = RD32(0x800A0380u);
     if (!link_role) { o11_800dc560_orig(); return; }
     v = is_house(m) ? goes() : house_own(); { cpu_t keep = cpu; house_go(v); cpu = keep; } want = -1;
-    o11_800dc560_orig();
+    inside_ = is_house(m); o11_800dc560_orig(); inside_ = 0;
     if (enters && is_house(m) && getenv("HMBTN_HOUSELOG")) rt_log("house: map %u, exit %08x, at %d,%d\n", RD32(AREA), door, (s32)RD32(PLAYER + 0x100), (s32)RD32(PLAYER + 0x108));
     if (enters && is_house(m) && door && RD16(LEVEL) < 3) { WR32(PLAYER + 0x100, (u32)(s32)in[RD16(LEVEL)][0]); WR32(PLAYER + 0x108, (u32)(s32)in[RD16(LEVEL)][1]); }
 }

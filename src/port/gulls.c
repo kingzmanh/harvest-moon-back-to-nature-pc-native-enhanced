@@ -11,6 +11,7 @@
 #include <string.h>
 #include <SDL.h>
 #include "gulls.h"
+#include "wings.h"
 #include "mirror.h"
 #include "water.h"
 #include "wind.h"
@@ -340,6 +341,7 @@ void gulls_draw(const view_t *v, int sunny) {
         memcpy(w, b->p, 12); w[1] -= b->size * (.12f + .12f * b->legs); w[3] = b->face; w[4] = b->size * .46f; w[5] = b->size * .10f; w[6] = b->size * 1.1f * open * cosf(b->flap * .6f * sinf(b->beat)); w[7] = b->size * .13f; n++;
     }
     if (n) wings_shadows(v, sunny, (const float (*)[8])who, n);
+    if (wings_shade == 1) return;
     if (!nout) return;
     gl.Viewport(-v->x1 * v->s, -v->y1 * v->s, 1024 * v->s, 512 * v->s); gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL);
     gl.BindVertexArray(vao); gl.BindBuffer(GL_ARRAY_BUFFER, vbo); gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof *out * nout, out, GL_STREAM_DRAW);

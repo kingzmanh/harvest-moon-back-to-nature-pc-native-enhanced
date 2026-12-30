@@ -627,6 +627,12 @@ static void draw_field(const gte_camera_t *c, int grass, int trees, int rain) {
       if (pass) { gl.Disable(GL_BLEND); gl.DepthMask(1); }
       }
       int house = RD16(AREA_PLACE) == 6;        /* the greenhouse: there he can harvest */
+      {   /* those who walk and fly: first only their shadows, on the ground and the blades; what stands on the ground comes over them */
+          int w_ = wings_ready(), g_ = gulls_ready(), s_ = swallows_ready(), c_ = critters_ready(), k_ = cat_ready();
+          if (w_) { if (trees && !sunny) tree_swing(); wings_step(&vw); } if (g_) gulls_step(&vw); if (s_) swallows_step(&vw); if (c_) critters_step(&vw); if (k_) cat_step(&vw);
+          wings_shade = 1; if (w_) wings_draw(&vw, sunny, trees); if (g_) gulls_draw(&vw, sunny); if (s_) swallows_draw(&vw, sunny); if (c_) critters_draw(&vw, sunny); if (k_) cat_draw(&vw, sunny); wings_shade = 2;
+          gl.Disable(GL_BLEND); gl.DepthMask(1); gl.Enable(GL_DEPTH_TEST); gl.DepthFunc(GL_GEQUAL);
+      }
       if (weeds_ready() || house) { if (!sunny) weeds_step(&vw); weeds_draw(&vw, sunny, trees, rain); }
       if (crops_ready()) { if (!sunny) crops_step(&vw); crops_draw(&vw, sunny, trees, rain); }
       if (stones_ready() || house) { if (!sunny) stones_step(&vw); stones_draw(&vw, sunny, trees, rain); }
@@ -637,12 +643,13 @@ static void draw_field(const gte_camera_t *c, int grass, int trees, int rain) {
       if (after_ready()) { if (!sunny) after_step(&vw); after_draw(&vw, sunny, trees, rain); }
       if (leaves_ready()) leaves_draw(&vw, sunny, trees, rain);
       if (frost_ready()) frost_draw(&vw, ms_fbo, w, h, sunny);
-      if (wings_ready()) { if (trees && !sunny) tree_swing(); wings_step(&vw); wings_draw(&vw, sunny, trees); }
-      if (gulls_ready()) { gulls_step(&vw); gulls_draw(&vw, sunny); }
-      if (swallows_ready()) { swallows_step(&vw); swallows_draw(&vw, sunny); }
+      if (wings_ready()) wings_draw(&vw, sunny, trees);
+      if (gulls_ready()) gulls_draw(&vw, sunny);
+      if (swallows_ready()) swallows_draw(&vw, sunny);
       if (lilies_ready()) { if (!sunny) lilies_step(&vw); lilies_draw(&vw, sunny, rain); }
-      if (critters_ready()) { critters_step(&vw); critters_draw(&vw, sunny); }
-      if (cat_ready()) { cat_step(&vw); cat_draw(&vw, sunny); }
+      if (critters_ready()) critters_draw(&vw, sunny);
+      if (cat_ready()) cat_draw(&vw, sunny);
+      wings_shade = 0;
       if (trees) tree_draw(&vw);
       if (snow) { shed_step(); shed_draw(&vw, sunny); }
       if (jump_ready()) { jump_step(&vw); jump_draw(&vw, sunny); }
