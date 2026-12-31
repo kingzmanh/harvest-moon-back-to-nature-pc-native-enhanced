@@ -11,6 +11,7 @@
 #include "dish.h"
 #include "wet.h"
 #include "lumber.h"
+#include "rope.h"
 #include "glr.h"
 #include "grass.h"
 #include "tree.h"
@@ -61,6 +62,7 @@
 #include "wings.h"
 #include "rainbow.h"
 #include "rooms.h"
+#include "smooth.h"
 
 int port_grass = 1;         /* hmbtn.ini: 0 none, 1 the farm, 2 every outdoor area */
 #define PLACE_ID 0x8009F78Eu       /* the area's header: the place, 1 = the outdoor farm */
@@ -68,7 +70,7 @@ int port_grass = 1;         /* hmbtn.ini: 0 none, 1 the farm, 2 every outdoor ar
 /* ------------------------------------------- what the game is about to show */
 typedef struct { u32 tmd; gte_camera_t cam; int have_cam; } shown_t;
 static shown_t shown[4];
-static int nshown, in_visible, in_area;
+static int nshown, in_visible, in_area; static u32 area_tmd;
 
 void f_8001c0d4_orig(void);
 HOOK_FN(8001c0d4, model_draw_visible) {
@@ -77,13 +79,14 @@ HOOK_FN(8001c0d4, model_draw_visible) {
     in_visible = 0;
     tree_area(tmd); ship_area(tmd);
     if (gpu_gl && (port_soil || port_hotspring || port_blizzard || port_breath || port_rooms || port_fireworks || port_rainbow || port_grass || port_trees || port_rain || port_sun || port_flowers || port_snow || port_water || port_butterflies || port_birds || port_weeds || port_stones || port_wood || port_apples || port_wild || port_fog || port_sand || port_crops || port_lights || port_fireflies || port_nature || port_smoke || port_catch || port_cast) && nshown < 4) { shown[nshown].tmd = tmd; shown[nshown].have_cam = 0; nshown++; in_visible = 1; }
-    in_area = 1;
+    in_area = 1; area_tmd = tmd;
     f_8001c0d4_orig();
     in_visible = in_area = 0;
 }
 int area_drawn(void) { return in_area; }
 void tree_model_object(void); u32 tree_out(void);
 HOOK_FN(8001c37c, model_draw_tmd_object) {      /* the first object of an area: the camera is set by now */
+    if (area_tmd) { smooth_area(area_tmd); area_tmd = 0; }
     if (in_visible) { gte_camera(&shown[nshown - 1].cam); shown[nshown - 1].have_cam = 1; in_visible = 0; }
     if (!in_area) sun_model(A0, A1);
     tree_model_object();
@@ -239,6 +242,7 @@ static void build(u32 tmd) {
     memset(&cur, 0, sizeof cur); clumps = 0;
     cur.tmd = tmd;
     if (!on_farm()) { water_area(tmd); lumber_area(tmd); }
+    rope_begin();
     smoke_area(tmd);
     snow_area(tmd); if (on_farm()) water_area(tmd);
     if (nobj <= 0 || nobj > 2000) return;
@@ -287,6 +291,7 @@ static void build(u32 tmd) {
             on_sand = sandy && f->tex && fminf(Y[0], fminf(Y[1], Y[2])) > 50 && ((RD16(p + f->to + 6) & 31) == 8 || ((RD16(p + f->to + 6) & 31) == 6 && U[0] >= 160 && V[0] >= 128));       /* ropes and picnic cloths, painted together with the sand around them */
             if (on_sand && X[0] > 1400 && Z[0] > 3950 && Y[0] < 620) on_sand = 0;       /* the deck of the ship */
             is_sand = sandy && f->tex && (((RD16(p + f->to + 6) & 31) == 5 && U[0] >= 128 && U[0] < 160 && V[0] >= 96 && V[0] < 128 && U[1] >= 128 && U[1] < 160) || water_sand(p + f->to));
+            if (on_sand && rope_piece(p + f->to, X, Z, U, V, f->n)) on_sand = 2;
             for (t = 0; t < f->n - 2; t++) {
                 int a = t, b = t + 1, c = t + 2, gx, gz, gx0, gx1, gz0, gz1;
                 float ux = X[b] - X[a], uy = Y[b] - Y[a], uz = Z[b] - Z[a], vx = X[c] - X[a], vy = Y[c] - Y[a], vz = Z[c] - Z[a];
@@ -325,9 +330,9 @@ static void build(u32 tmd) {
                         if (h >> 24 & 1) m[0] = m[1] = m[2] = 1.0f / n;
                         cr = fminf(cr * m[0], 255); cg = fminf(cg * m[1], 255); cb = fminf(cb * m[2], 255);
                         s->r = (u8)fmaxf(cr, 1); s->g = (u8)cg; s->b = (u8)cb;
-                        if (!on_sand && !(RD16(AREA_PLACE) == 44 && x > 100 && z > 3000) && !(y < -480 && (RD16(AREA_PLACE) == 48 || RD16(AREA_PLACE) == 8)) && (moss || (cg > 24 && cg > cr * 1.12f && cg > cb * 1.12f))) {
+                        if (!on_sand && !(RD16(AREA_PLACE) == 44 && ((x > 100 && z > 3000) || y > 410 || y < -500)) && !(y < -480 && (RD16(AREA_PLACE) == 48 || RD16(AREA_PLACE) == 8)) && (moss || (cg > 24 && cg > cr * 1.12f && cg > cb * 1.12f))) {
                             float e = moss ? 200 : (cg / fmaxf(cr, 1) - 1.12f) * 700;
-                            s->green = (u8)(RD32(AREA_MAP) == 223 && y < -190 && y > -210 ? 0 : e > 255 ? 255 : e < 1 ? 1 : e);        /* 223: a green tablecloth. The two animal farms have green roofs, the pier has green planks */
+                            s->green = (u8)(RD32(AREA_MAP) == 223 && y < -190 && y > -210 ? 0 : e > 255 ? 255 : e < 1 ? 1 : e);        /* 223: a green tablecloth. The two animal farms have green roofs, the pier has green planks; the beach's benches, its wet edge and two roofs are a little green too */
                             if (cur.probes < 64 && (r >> 24) < 24) {      /* remembered, to notice when the textures change */
                                 u32 at; cur.probe[cur.probes] = texel_at(tp, cl, u, v, &at); cur.probe_at[cur.probes++] = at;
                             }
@@ -689,7 +694,8 @@ void grass_draw(void) {
     static int log_on = -1;
     int i, n = nshown, grass, trees, rain, sunny, flowers, snow, water, wings, weeds, fog = fog_ready(), lights = lights_ready(), flies = fireflies_ready(), nature = nature_ready(), smokes = port_smoke && outdoors(), bows = rainbow_ready() || fireworks_on(), room = rooms_ready(), inside, hot = dish_ready();
     inside = in_play() && !outdoors() && RD16(AREA_PLACE) != 6 && (vblank_count - glr_held_last < 90 || steam_ready() || hot || cat_inside());
-    nshown = 0; lights_begin(); fireflies_begin(); fireworks_begin(); nightsky_begin(); shooting_begin(); catch_lamp_begin();
+    shown_t mid[4]; const shown_t *seen_ = shown; if (smooth_mid) { for (i = 0; i < n; i++) { mid[i] = shown[i]; if (mid[i].have_cam) smooth_camera(&mid[i].cam); } seen_ = mid; } else nshown = 0;       /* the picture between: the game's own still needs them */
+    lights_begin(); fireflies_begin(); fireworks_begin(); nightsky_begin(); shooting_begin(); catch_lamp_begin();
     steps_begin(); if (gpu_gl) for (i = 0; i < n; i++) if (shown[i].have_cam) steps_area(shown[i].tmd);
     if (!gpu_gl) return;
     if (n && !outdoors()) indoors_step();
@@ -700,7 +706,7 @@ void grass_draw(void) {
     if (log_on < 0 && getenv("HMBTN_GRASSTEST")) sscanf(getenv("HMBTN_GRASSTEST"), "%f,%f,%f,%f", &look[0], &look[1], &look[2], &look[3]);
     if (log_on < 0) log_on = getenv("HMBTN_GRASSLOG") != 0;
     for (i = 0; i < n; i++) {
-        shown_t *s = &shown[i]; u32 sum; int k, same;
+        const shown_t *s = &seen_[i]; u32 sum; int k, same;
         if (!s->have_cam || gpu_skip) continue;
         if (!outdoors() && RD16(AREA_PLACE) != 6 && mud_here()) { view_t vw; see(&s->cam, &vw); glr_flush(); mud_draw(&vw, glr_shown_fbo(), vw.x1 * vw.s, vw.y1 * vw.s, (vw.x2 - vw.x1) * vw.s, (vw.y2 - vw.y1) * vw.s, 0); gl.DepthFunc(GL_ALWAYS); if (!room && !inside && !water) continue; }
         if (inside) { view_t vw; see(&s->cam, &vw); glr_flush(); in_hands(&vw); if (!room) lamp_inside(&vw); if (!room && !water) continue; }

@@ -87,6 +87,8 @@ cat_basket = 0
 cat_inner_bowl = 0
 muddy_footprints = 0
 sand = 0
+beach_ropes = 0
+sixty_pictures = 0
 chimney_smoke = 0
 kitchen_steam = 0
 food_steam = 0
@@ -113,6 +115,7 @@ To get everything back, delete `hmbtn.ini`: the game then starts as it was deliv
 | Resolution | F3 | `scale` | 1, 2 or 4 times the original; up to 8 in the file |
 | Widescreen | F2 | `widescreen` | 1 fills the window, up to 21:9; 0 is 4:3 as on the console |
 | Full screen | Alt+Enter | `fullscreen` | 1 full screen, 0 in a window |
+| 60 pictures a second | | `sixty_pictures` | 1 shows a picture between every two of the game, so everything moves more smoothly; the speed of the game stays the same. 0 is 30 pictures a second as on the console |
 
 Two more are only in the file: `smooth_textures` (1 softens the original textures, 0 as delivered) and `graphics_card` (0 lets the processor draw the plain original picture).
 
@@ -213,6 +216,7 @@ Two more are only in the file: `smooth_textures` (1 softens the original texture
 |---|---|---|---|---|
 | Muddy footprints | `muddy_footprints` | Wet earth takes footprints in the rain, on the morning after and where the field was watered, and muddy shoes leave marks on stone, boards and floors | None |  |
 | Beach sand with footprints | `sand` | Sea sand on the beach with footprints and the sound of steps in it | The game's own |  |
+| Ropes on the beach | `beach_ropes` | The ropes lying on the beach in spring and autumn are real ones; needs the beach sand | The game's own pictures |  |
 | Smoke from the chimneys | `chimney_smoke` | The chimneys smoke in the morning and in the evening, the hut in the forest all day; the smoke goes with the wind and hangs low in the rain | Only the game's own over the hut | `smoke_thickness`, up to 200 % |
 | Steam from the stove | `kitchen_steam` | When he has cooked, steam rises from his stove for a while | None |  |
 | Steam from hot food | `food_steam` | Hot food steams a little in his hands until it has cooled down | None | `food_steam_amount`, up to 300 % |

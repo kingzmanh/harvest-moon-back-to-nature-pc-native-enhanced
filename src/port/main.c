@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
     gpu_smooth = setting("HMBTN_SMOOTH", "smooth_textures", 0);
     port_graphics_card = setting("HMBTN_GPU", "graphics_card", 1);
     port_widescreen = setting("HMBTN_WIDESCREEN", "widescreen", 1);
+    { extern int port_sixty; port_sixty = setting("HMBTN_SIXTY", "sixty_pictures", 1); }
     port_grass = setting("HMBTN_GRASS", "grass", 1);
     port_flowers = setting("HMBTN_FLOWERS", "flowers", 1);
     port_butterflies = setting("HMBTN_BUTTERFLIES", "butterflies", 1);
@@ -165,6 +166,7 @@ int main(int argc, char **argv) {
     port_trees = setting("HMBTN_TREES", "trees", 1);
     port_wind = setting("HMBTN_WIND", "wind", 100);
     port_rain = setting("HMBTN_RAIN", "rain", 1);
+    { extern int port_ropes; port_ropes = setting("HMBTN_ROPES", "beach_ropes", 1) != 0; }
     port_sand = setting("HMBTN_SAND", "sand", 1);
     port_fog = setting("HMBTN_FOG", "fog", 1);
     port_sun = setting("HMBTN_SUN", "sun", 1);

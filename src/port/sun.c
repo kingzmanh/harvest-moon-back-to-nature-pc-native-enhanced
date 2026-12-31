@@ -33,6 +33,7 @@
 #include "moon.h"
 #include "fog.h"
 #include "rooms.h"
+#include "smooth.h"
 
 int port_sun = 1;           /* hmbtn.ini: 0 the light stands still and only new trees throw a shadow */
 int port_clouds = 1;        /* hmbtn.ini: 1 on clear days the shadows of a few clouds drift over the farm, 0 none */
@@ -274,10 +275,12 @@ void sun_area(u32 tmd, u32 sum) {
 
 /* Models that are not part of the area: the crate for what is sold, doors. The game draws
  * them one by one, each with its own place; they are kept until the scene is shown. */
-static struct { u32 base, object; gte_camera_t c; } model[64]; static int nmodel;
+static struct { u32 base, object; gte_camera_t c; } model[64]; static int nmodel, kept;
+void sun_between_end(void) { if (kept) nmodel = kept; kept = 0; }        /* the picture between is done: the game's own needs the same things again (smooth.c) */
 void sun_model(u32 base, u32 object) {
     if (nmodel < 64 && gpu_gl && (((port_sun || port_flowers || port_snow) && outdoors()) || rooms_ready() || glass_ready())) { model[nmodel].base = base; model[nmodel].object = object; gte_camera(&model[nmodel].c); nmodel++; }
 }
+static gte_camera_t half_way(gte_camera_t c) { if (smooth_mid) smooth_camera(&c); return c; }       /* seen like everything else in this picture */
 static pile_t moving; static float things[64][4]; static int nthing;
 /* The water wheel is the only thing of four models that turns about an axle along z */
 static int first_[65];
@@ -286,7 +289,7 @@ static void wheel(const view_t *v) {
     int i, j, k; wheel_t *q = &mill_wheel;
     bare_wheel = 0; if (RD16(AREA_PLACE) == 48) for (i = 0; i + 3 < nmodel; i++) if (model[i + 1].base == model[i].base && model[i + 3].base == model[i].base && model[i].object != model[i + 1].object && first_[i + 4] - first_[i] >= 300) { bare_wheel = model[i].base; if (getenv("HMBTN_WHEELLOG")) rt_log("wheel: base %x faces %d\n", bare_wheel, first_[i + 4] - first_[i]); break; }
     for (i = 0; on_farm() && i + 3 < nmodel; i++) {
-        const gte_camera_t *c = &model[i].c; float p[3], a[2], far_ = 0, off = 0; if (model[i + 1].base != model[i].base || model[i + 3].base != model[i].base || model[i].object == model[i + 1].object || first_[i + 4] - first_[i] < 300) continue;
+        const gte_camera_t c_ = half_way(model[i].c), *c = &c_; float p[3], a[2], far_ = 0, off = 0; if (model[i + 1].base != model[i].base || model[i + 3].base != model[i].base || model[i].object == model[i + 1].object || first_[i + 4] - first_[i] < 300) continue;
         for (k = 0; k < 3; k++) p[k] = v->back[k] * (c->t[0] - v->t[0]) + v->back[3 + k] * (c->t[1] - v->t[1]) + v->back[6 + k] * (c->t[2] - v->t[2]);
         for (k = 0; k < 2; k++) a[k] = v->back[k] * c->r[0][0] + v->back[3 + k] * c->r[1][0] + v->back[6 + k] * c->r[2][0];
         q->x = p[0]; q->y = p[1]; q->z = p[2]; q->angle = atan2f(a[1], a[0]); q->z0 = 1e9f; q->z1 = -1e9f;
@@ -298,7 +301,7 @@ static void wheel(const view_t *v) {
 static int models(const view_t *v) {
     int i, j, k; moving.n = nthing = 0;
     for (i = 0; i < nmodel; i++) {
-        const gte_camera_t *c = &model[i].c; int from = first_[i] = moving.n; first_[i + 1] = from; float b[4] = { 1e9f, 1e9f, -1e9f, -1e9f }, low = -1e9f;
+        const gte_camera_t c_ = half_way(model[i].c), *c = &c_; int from = first_[i] = moving.n; first_[i + 1] = from; float b[4] = { 1e9f, 1e9f, -1e9f, -1e9f }, low = -1e9f;
         faces(&moving, model[i].base, model[i].object, 0, 1);
         for (j = from; j < moving.n; j++) {     /* its place before the camera, and from there back to the area's */
             wall_t *w = &moving.w[j]; float p[3], q[3];
@@ -311,7 +314,7 @@ static int models(const view_t *v) {
         first_[i + 1] = moving.n;
         if (snow_ready()) caps_thing(i, moving.w + from, (port_mill && mill_wheel.at && model[i].base == mill_wheel.base) || model[i].base == bare_wheel ? 0 : moving.n - from);        /* none on the wheel, nor what this place in the list had before */
     }
-    wheel(v); nmodel = 0;
+    wheel(v); if (smooth_mid) kept = nmodel; nmodel = 0;
     return moving.n;
 }
 int sun_extra(const view_t *v, const wall_t **out) { int n = nmodel ? models(v) : 0; *out = moving.w; return n; }

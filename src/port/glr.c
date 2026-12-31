@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <math.h>
 #include "glr.h"
+#include "smooth.h"
 #include "dish.h"
 #include "water.h"
 #include "weeds.h"
@@ -328,7 +329,7 @@ void glr_fade(u32 from, u32 to, int gone) { if (nfade_next < 4 && to > from) fad
 int glr_faded(void) { int i; u32 at = gpu_src & 0xFFFFFF; if (glr_list_index >= 1) for (i = 0; i < nfade; i++) if (at >= fade[i].from && at < fade[i].to) return fade[i].gone; return 0; }
 static float forward(float z, float y, int *feet) {
     int i; u32 at = gpu_src & 0xFFFFFF;
-    for (i = 0; i < nfwd; i++) if (at >= fwd[i].from && at < fwd[i].to) { float g = GLR_NEAR * 1.006f * (fwd[i].a + fwd[i].b * (y - gpu.ofs_y)); *feet = (int)fwd[i].feet + gpu.ofs_y; return g > z && g < 1.3f * z ? g : z; }
+    for (i = 0; i < nfwd; i++) if (at >= fwd[i].from && at < fwd[i].to) { float g = GLR_NEAR * 1.006f * (fwd[i].a + fwd[i].b * (y - smooth_dy - gpu.ofs_y)); *feet = (int)fwd[i].feet + gpu.ofs_y + (int)lroundf(smooth_dy); return g > z && g < 1.3f * z ? g : z; }
     return z;
 }
 /* only what is below his feet comes forward: a triangle that goes across that line is cut there, else his head comes along and covers what he carries */
@@ -508,8 +509,8 @@ void glr_frame_begin(void) {
         if (!make_targets()) { gpu_scale = S = glr_want_scale = 1; make_targets(); }
         glr_upload(0, 0, 1024, 512);
     }
-    wide_now = glr_scene_seen; glr_scene_seen = 0;
-    memcpy(mark, mark_next, sizeof mark); nmark = nmark_next; nmark_next = 0; memcpy(fwd, fwd_next, sizeof fwd); nfwd = nfwd_next; nfwd_next = 0; memcpy(fade, fade_next, sizeof fade); nfade = nfade_next; nfade_next = 0;
+    wide_now = glr_scene_seen; memcpy(mark, mark_next, sizeof mark); nmark = nmark_next; memcpy(fwd, fwd_next, sizeof fwd); nfwd = nfwd_next; memcpy(fade, fade_next, sizeof fade); nfade = nfade_next;
+    if (!smooth_mid) glr_scene_seen = nmark_next = nfwd_next = nfade_next = 0;         /* the picture between is made of the same lists: they stay for the game's own */
     if (glr_margin && shown_area(gpu.clip_x1, gpu.clip_x2 + 1, gpu.clip_y2 + 1)) {
         target(1); gl.Enable(GL_SCISSOR_TEST);
         gl.Scissor(0, gpu.clip_y1 * S, glr_margin * S, (gpu.clip_y2 + 1 - gpu.clip_y1) * S); gl.ClearBufferfv(GL_COLOR, 0, black);
@@ -567,8 +568,27 @@ void glr_close_gaps(int y1, int y2) {
 }
 
 /* what the display shows, in the large copies' pixels */
+static int shows, shows_y; static GLuint mid_fbo, mid_tex; static int mid_w, mid_h;
+void glr_shows(int what, int y) { shows = what; shows_y = y; }
+void glr_keep(int y) {          /* the half that was just drawn, put aside: the next picture is drawn over it */
+    int S = gpu_scale, w = (SHOWN_W + 2 * glr_margin) * S, h = 240 * S; glr_flush();
+    if (!mid_tex || w != mid_w || h != mid_h) {
+        if (mid_tex) gl.DeleteTextures(1, &mid_tex); mid_tex = make_tex(GL_RGBA8, w, h); mid_w = w; mid_h = h; if (!mid_fbo) gl.GenFramebuffers(1, &mid_fbo);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, mid_fbo); gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mid_tex, 0);
+    }
+    gl.CopyImageSubData(wide_tex, GL_TEXTURE_2D, 0, 0, y * S, 0, mid_tex, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1); glr_shows(1, 0);
+}
+int glr_same(int y) {           /* tests: how many of its dots differ from the half at y */
+    int n = mid_w * mid_h, i, k = 0; u32 *a = malloc((size_t)n * 8), *b = a + n; glr_flush(); gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
+    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, mid_fbo); gl.ReadPixels(0, 0, mid_w, mid_h, GL_BGRA, GL_UNSIGNED_BYTE, a); gl.BindFramebuffer(GL_READ_FRAMEBUFFER, wide_fbo); gl.ReadPixels(0, y * gpu_scale, mid_w, mid_h, GL_BGRA, GL_UNSIGNED_BYTE, b);
+    for (i = 0; i < n; i++) k += ((a[i] ^ b[i]) & 0xFCFCFC) != 0; free(a); return k;
+}
 static GLuint display_area(int *x, int *y, int *w, int *h) {
     int S = gpu_scale, wide = gpu.disp_x == 0 && gpu.disp_w == SHOWN_W;
+    if (shows && wide && gpu.disp_h <= 240 && !gpu.disp_rgb24) {
+        *x = 0; *y = shows == 2 ? shows_y * S : 0; *w = (SHOWN_W + 2 * glr_margin) * S; *h = gpu.disp_h * S;
+        if (shows == 2) return wide_fbo; if (mid_w == *w && mid_h == 240 * S) return mid_fbo;
+    }
     *x = gpu.disp_x * S; *y = gpu.disp_y * S; *w = (gpu.disp_w + (wide ? 2 * glr_margin : 0)) * S; *h = gpu.disp_h * S;
     return wide ? wide_fbo : fbo;
 }
@@ -591,7 +611,7 @@ void glr_present(const u32 *px, int w, int h) {
     float shape = 4 / 3.0f;
     glr_flush();
     SDL_GL_GetDrawableSize(gwin, &ww, &wh);
-    if (!px) { from = display_area(&sx, &sy, &sw, &sh); if (from == wide_fbo) shape = (SHOWN_W + 2 * glr_margin) / 240.0f; }
+    if (!px) { from = display_area(&sx, &sy, &sw, &sh); if (from == wide_fbo || from == mid_fbo) shape = (SHOWN_W + 2 * glr_margin) / 240.0f; }
     vw = ww; vh = (int)(ww / shape + 0.5f);
     if (vh > wh) { vh = wh; vw = (int)(wh * shape + 0.5f); }
     if (ww - vw < ww / 100) vw = ww;        /* the width goes in whole pixels of the console: no thin black lines */

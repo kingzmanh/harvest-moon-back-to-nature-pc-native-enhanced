@@ -54,7 +54,7 @@ HOOK_FN(800120c8, main_frame_begin) {
     extern void after_tick(void); u32 room = 0x80200000u + (RD32(0x8005E3A4u) & 1) * 0x100000u, fr = FRAME;
     if (RD32(fr + 0x124)) WR32(fr + 0x124, room);
     if (RD32(fr + 0x12C)) { WR32(fr + 0x12C, room + 0x80000); WR32(fr + 0x128, 0x80000); }
-    f_800120c8_orig(); after_tick();
+    f_800120c8_orig(); { extern void smooth_begin(void); smooth_begin(); } after_tick();
 }
 
 /* HMBTN_TOUR=first blank,blanks for each (tests): stands at one place of tour.txt (x z) after the other */

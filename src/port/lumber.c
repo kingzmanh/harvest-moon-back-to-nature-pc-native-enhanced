@@ -7,6 +7,7 @@
 #include "lumber.h"
 #include "hide.h"
 #include "stones.h"
+#include "rope.h"
 #define FOREST 52
 static hides_t hides; static wood_t *w; static int nw, cap; static lumber_t things[40]; static int nthing;
 static const float box[5][7] = {      /* x, y, z from; to; which picture (0: any) */
@@ -104,6 +105,6 @@ void lumber_area(u32 tmd) {
     }
     rt_log("lumber: %d pieces of wood, %d corners, %d old faces out\n", nthing, nw, hides.n);
 }
-int lumber_things(const lumber_t **list, const wood_t **corners, int *ncorner) { *list = things; *corners = w; *ncorner = nw; return hides.n && nthing && RD16(AREA_PLACE) == FOREST ? nthing : 0; }
+int lumber_things(const lumber_t **list, const wood_t **corners, int *ncorner) { if (RD16(AREA_PLACE) == 44) return rope_things(list, corners, ncorner); if (!port_wood) return 0; *list = things; *corners = w; *ncorner = nw; return hides.n && nthing && RD16(AREA_PLACE) == FOREST ? nthing : 0; }
 void lumber_object(u32 ob, int back) { hides_object(&hides, ob, back, port_wood && stones_ready()); }
 int lumber_hides(u32 prim) { return port_wood && hides_has(&hides, prim); }

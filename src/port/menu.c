@@ -24,7 +24,9 @@
 #include "wind.h"
 #include "rain.h"
 #include "sand.h"
+#include "rope.h"
 #include "sun.h"
+#include "smooth.h"
 #include "flats.h"
 #include "storm.h"
 #include "flowers.h"
@@ -85,6 +87,7 @@ static const char *const COATS[] = { "Orange", "Black, white", "Grey", "Three co
 static const row_t PICTURE[] = {
     { "Resolution", "F3", 0, "scale", -1, 0, SCALE, 4 },
     { "Widescreen", "F2", ON(port_widescreen, "widescreen") },
+    { "60 pictures a second", "Off: 30, as on the console", ON(port_sixty, "sixty_pictures") },
     { "Full screen", "Alt + Enter", 0, "fullscreen", -1, 0, FULL, 0 },
 }, PLANTS[] = {
     { "Grass", 0, ON(port_grass, "grass") },
@@ -160,6 +163,7 @@ static const row_t PICTURE[] = {
 }, DETAILS[] = {
     { "Muddy footprints", 0, ON(port_mud, "muddy_footprints") },
     { "Beach sand with footprints", 0, ON(port_sand, "sand") },
+    { "Ropes on the beach", "Spring and autumn", NEEDS(port_ropes, "beach_ropes", -1, port_sand) },
     { "Smoke from the chimneys", 0, SLIDE(port_smoke, "chimney_smoke", AM_SMOKE) },
     { "Steam from the stove", "When he cooks", ON(port_steam, "kitchen_steam") },
     { "Steam from hot food", "What he has just cooked", SLIDE(port_dish, "food_steam", AM_FOOD) },

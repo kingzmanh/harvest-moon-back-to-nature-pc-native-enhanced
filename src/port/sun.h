@@ -8,6 +8,7 @@ extern float sun_lit[3], sun_dark[3];       /* what a place in the light and one
 extern float sun_power;                     /* 0 dark .. 1 full day; the moon is about 0.15 */
 typedef struct { float x, y, z, u, v; u32 page; } wall_t;       /* a corner of what throws a shadow; page: texture page | clut << 16; 0xFFFFFFFF none */
 int  sun_ready(void);
+void sun_between_end(void);
 void sun_model(u32 base, u32 object);       /* a model of its own that the game draws now: a crate, a door */
 int  sun_things(const view_t *v, const float (**box)[4]);        /* what of those stands on the ground now: x, z from, x, z to */
 void sun_area(u32 tmd, u32 sum);            /* the area whose walls and roofs throw shadows */

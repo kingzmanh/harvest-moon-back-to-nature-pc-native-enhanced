@@ -13,6 +13,7 @@
 #include "stones.h"
 #include "items.h"
 #include "lumber.h"
+#include "rope.h"
 static const lumber_t *made; static int nmade;
 static void lumber_up(void);
 #include "snow.h"
@@ -45,8 +46,8 @@ static const struct { int w, h; u32 sum; int kind; float x, y; } carried[] = {
 static int ours(int kind) { return kind < BRANCH ? port_stones : port_wood; }
 static int kind_of(u32 code) { int i; if (!on_farm()) switch (code) { case 0x3B: return BIG; case 0x3C: return ROCK; case 0x3D: return STUMP; } for (i = 0; i < ROCK_KINDS; i++) if ((u32)what[i].code == code) return i; return -1; }
 static int init(void);
-static int here(void) { return gpu_gl && (port_stones || port_wood) && in_play() && init(); }        /* in his hands also indoors */
-int stones_ready(void) { return gpu_gl && (port_stones || port_wood) && outdoors() && init(); }
+static int here(void) { return gpu_gl && (port_stones || port_wood || port_ropes) && in_play() && init(); }        /* in his hands also indoors */
+int stones_ready(void) { return gpu_gl && (port_stones || port_wood || port_ropes) && outdoors() && init(); }
 int stones_take(u32 code) { int k = kind_of(code & 0xFFFF); return k >= 0 && ours(k) && stones_ready(); }
 void o11_800d9e10_orig(void);       /* spring, summer and autumn: weeds.c */
 OVL_HOOK(11, 800d9e10, field_cell_look_winter) { if (stones_take(A0)) { V0 = 0; return; } o11_800d9e10_orig(); }
@@ -238,7 +239,13 @@ LOOK
 "  float kind = f_own.z, own = f_own.y, own_ = f_own.w; vec3 p = f_q + vec3(own * 53.0, own * 31.0, own * 17.0), n = normalize(f_n), E = normalize(u_eye - f_w), L = u_from, c; float cut = 0.0, relief = 0.0, gloss = 0.05;\n"
 "  float lay = kind > 6.5 ? kind : 0.0; if (lay > 0.0) kind = 4.0;\n"        /* 7: it lies, 8: split wood that leans */
 "  vec3 ln = vec3(n.x * f_turn.x + n.z * f_turn.y, -n.y, n.z * f_turn.x - n.x * f_turn.y);\n"       /* in the model's own directions, y up */
-"  if (kind < 2.5) {\n"             /* rock */
+"  if (lay > 8.5) {\n"              /* rope: three strands, twisted; at: around it, along it */
+"    vec3 dx = dFdx(f_w), dy = dFdy(f_w), px_ = cross(dy, n), py_ = cross(n, dx), A = px_ * dFdx(f_at.y) + py_ * dFdy(f_at.y); A = normalize(A + 1e-6); vec3 T = cross(n, A); if (dot(T, px_ * dFdx(f_at.x) + py_ * dFdy(f_at.x)) < 0.0) T = -T;\n"
+"    float s = f_at.x * 3.0 + f_at.y / 62.0, q = fract(s) * 2.0 - 1.0, clear = fade(1.7), id = floor(s), fibre = noise(vec3(s * 9.0, f_at.y * 0.03, own * 70.0)) * fade(0.7), old = noise(vec3(f_at.y * 0.012, own * 40.0, 3.0)); cut = f_at.w;\n"
+"    c = mix(vec3(0.60, 0.46, 0.27), vec3(0.79, 0.65, 0.42), clamp(0.55 + 0.40 * old + 0.22 * fibre, 0.0, 1.0)); c *= mix(1.0, 1.06 - 0.50 * pow(abs(q), 3.0), clear); c = mix(c, vec3(0.66, 0.54, 0.35), 0.5 * cut); gloss = 0.04;\n"
+"    n = normalize(n + (T * 0.85 + A * 0.53) * q * abs(q) * 0.85 * clear * (1.0 - cut)); ln = vec3(n.x * f_turn.x + n.z * f_turn.y, -n.y, n.z * f_turn.x - n.x * f_turn.y);\n"
+"    c = mix(c, vec3(0.70, 0.62, 0.46), 0.45 * (1.0 - smoothstep(0.1, 0.9, f_q.y)));\n"        /* sand sticks to it */
+"  } else if (kind < 2.5) {\n"             /* rock */
 "    float hard = kind == 2.0 ? 1.0 : 0.0; const float e = 0.12; float h = rough(p); vec3 g = vec3(rough(p + vec3(e, 0, 0)) - h, rough(p + vec3(0, e, 0)) - h, rough(p + vec3(0, 0, e)) - h) / e; g -= ln * dot(g, ln); ln = normalize(ln - g * mix(0.62, 0.95, hard));\n"
 "    float patch_ = noise(p * 0.085 + 11.0), grain = noise(p * 2.3) * fade(0.45), spot = smoothstep(0.42, 0.62, noise(p * 1.15 + 40.0)) * fade(0.9), dark = smoothstep(0.40, 0.62, noise(p * 1.35 + 70.0)) * fade(0.8);\n"
 "    c = mix(vec3(0.46, 0.465, 0.47), vec3(0.585, 0.56, 0.505), smoothstep(-0.5, 0.6, patch_)); c = mix(c, vec3(0.40, 0.405, 0.41), 0.75 * hard); c *= 1.0 + 0.13 * h + 0.09 * grain;\n"
@@ -350,7 +357,7 @@ static void lumber_all(void) {       /* the forest's wood */
     gl.BindVertexArray(vao3); for (k = 0; k < nmade; k++) gl.DrawArraysInstancedBaseInstance(GL_TRIANGLES, made[k].first, made[k].count, 1, (GLuint)k);
 }
 static void lumber_up(void) {
-    const wood_t *w; int n, i; float (*in)[8]; nmade = port_wood ? lumber_things(&made, &w, &n) : 0; if (!nmade || made_up == n) return;
+    const wood_t *w; int n, i; float (*in)[8]; nmade = lumber_things(&made, &w, &n); if (!nmade || made_up == n) return;
     if (!vao3) { gl.GenVertexArrays(1, &vao3); gl.GenBuffers(1, &vbo3); gl.GenBuffers(1, &ibo3); }
     gl.BindVertexArray(vao3); gl.BindBuffer(GL_ARRAY_BUFFER, vbo3); gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sizeof *w * n, w, GL_STATIC_DRAW); made_up = n;
     for (i = 0; i < 4; i++) gl.VertexAttribPointer(i, i < 2 ? 3 : i == 2 ? 4 : 1, GL_FLOAT, 0, sizeof *w, (void *)(size_t)(i < 3 ? i * 12 : 40));

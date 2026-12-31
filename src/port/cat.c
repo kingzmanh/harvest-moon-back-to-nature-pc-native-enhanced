@@ -167,8 +167,12 @@ static void furniture(void) {   /* what stands there for her: once he has bought
     int h = house(); if (h < 0 || floor_map != ((int)RD32(AREA_MAP) & ~3)) { has_bed = 0; if (h < 0) { has_dish = 1; dish_[0] = OUTX; dish_[1] = OUTZ; } else has_dish = 0; return; }
     has_bed = port_catbasket && tie.basket; memcpy(bed_, HOUSE[h].nest, sizeof bed_); has_dish = port_catinner && tie.basket; memcpy(dish_, HOUSE[h].dish, sizeof dish_);
 }
+int water_sea(void), beach_free(float x, float z), beach_shore(float x, float z, float *y);      /* sand.c */
 OVL_HOOK(11, 800bdb88, farm_settle_on_ground) {       /* he walks round them */
-    u32 p = A0, mode = A1; float x = (float)(s32)RD32(p), z = (float)(s32)RD32(p + 8), u, w; int k; o11_800bdb88_orig(); if (V0 || (mode != 0xE080 && mode != 0xC080) || house() < 0) return; furniture(); u = (float)(s32)RD32(HERO); w = (float)(s32)RD32(HERO + 8);
+    static u32 good; u32 p = A0, mode = A1; float y_ = (float)(s32)RD32(A0 + 4), x = (float)(s32)RD32(p), z = (float)(s32)RD32(p + 8), u, w; int k; o11_800bdb88_orig(); if (V0 && (mode == 0xE080 || mode == 0xC080) && beach_free(x, z)) { A0 = p; A1 = 0; o11_800bdb88_orig(); }
+    if (RD16(0x8009F78Eu) == 44) { if (!V0) { if (mode == 0xE080 && RD32(0x8005E524u)) good = RD32(0x8005E524u); } else if ((mode == 0xE080 || mode == 0xC080 || mode == 0xC000) && beach_shore(x, z, &y_)) { A0 = p; A1 = 0; o11_800bdb88_orig(); if (!water_sea() && (V0 || fabsf((float)(s32)RD32(p + 4) - y_) > 45)) { V0 = 1; return; }        /* with the first game's water only as far as its own sand goes */
+        if (V0 || fabsf((float)(s32)RD32(p + 4) - y_) > 45) WR32(p + 4, (u32)(s32)y_); V0 = 0; if (good) WR32(0x8005E524u, good); } }        /* the piece he stands on is sand like the one before */
+    if (V0 || (mode != 0xE080 && mode != 0xC080) || house() < 0) return; furniture(); u = (float)(s32)RD32(HERO); w = (float)(s32)RD32(HERO + 8);
     for (k = 0; k < 2; k++) if (k ? has_dish : has_bed) { const float *q = k ? dish_ : bed_; float d = hypotf(x - q[0], z - q[1]); if (d < (k ? 85 : 172) && d < hypotf(u - q[0], w - q[1])) { V0 = 1; return; } }
 }
 static float in_flap(const float *p) { return (floor_map == 88 && fabsf(p[0] + 1845) < 70) ? fmaxf(0, 1 - fmaxf(fabsf(p[2] - 80) - 90, 0) / 90) : 0; }       /* 1 in the middle of it, 0 before and behind */

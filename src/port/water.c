@@ -354,7 +354,11 @@ HEAD SUN_GLSL TREE_SHADOW_GLSL WIND_GLSL RAINBOW_GLSL
 /* the mirror: first what stands on the banks, else the sky */
 "  vec3 M = reflect(V, normalize(vec3(n.x * 0.8, n.y, n.z * 0.8))); M.y = min(M.y, -0.05); M = normalize(M); vec3 sky = mix(mix(vec3(0.62, 0.80, 0.98), vec3(0.20, 0.47, 0.90), clamp(-M.y, 0.0, 1.0)), vec3(0.62, 0.68, 0.74) * mix(1.0, 0.7, u_mood.x), u_day.y);\n"
 "  sky = lin(mix(sky, vec3(0.97), (1.0 - u_day.y) * 0.75 * smoothstep(0.15, 0.9, texture(u_noise, (f_w.xz + M.xz / -M.y * 2600.0) / 9000.0 + u_day.z * 0.0008).z))) * mix(0.55, 1.0, u_day.x); if (cave) sky = vec3(0.010, 0.013, 0.016) * (u_lamp.w > 0.0 ? 1.0 : 6.0);\n"
-"  float hit = 0.0; vec3 mir = vec3(0.0); { vec3 vm = u_r * M; float t = 14.0; for (int i = 0; i < 40 && hit == 0.0; i++) { t *= 1.106; vec3 q = v + vm * (t); vec2 e = (u_p.xy + q.xy * u_p.z / q.z) * u_org.z - u_org.xy; if (any(lessThan(e, vec2(1.0))) || any(greaterThan(e, vec2(textureSize(u_depth, 0)) - 2.0))) break;\n"
+"  float hit = 0.0; vec3 mir = vec3(0.0); { vec3 vm = u_r * M, v0 = v; float t = 14.0;\n"
+"#ifdef SEA\n"
+"  v0 += u_r * vec3(0.0, -110.0 * (1.0 - smoothstep(20.0, 300.0, bay(f_w.xz).g)), 0.0);\n"         /* what has run up the sand lies as high as the sand: the picture of him begins at his feet */
+"#endif\n"
+"  for (int i = 0; i < 40 && hit == 0.0; i++) { t *= 1.106; vec3 q = v0 + vm * (t); vec2 e = (u_p.xy + q.xy * u_p.z / q.z) * u_org.z - u_org.xy; if (any(lessThan(e, vec2(1.0))) || any(greaterThan(e, vec2(textureSize(u_depth, 0)) - 2.0))) break;\n"
 "    float z = away(ivec2(e)); bool duck = false; for (int k = 0; k < u_nducks; k++) { vec3 hq = f_w + M * t; if (length(hq.xz - u_duck[k].xy) < u_duck[k].z && f_w.y - hq.y < u_duck[k].w) duck = true; } if (!duck && z < q.z && q.z - z < 60.0 + t * 0.35) { mir = lin(texelFetch(u_scene, ivec2(e), 0).rgb); vec2 edge = smoothstep(vec2(0.0), vec2(60.0), min(e, vec2(textureSize(u_depth, 0)) - e)); hit = edge.x * edge.y * (1.0 - smoothstep(500.0, 780.0, t)); } } }\n"
 "  vec3 image = mix(sky, mir * 0.92, hit); if (u_nducks > 0) { vec2 sz = vec2(textureSize(u_ducks, 0)), e = (gl_FragCoord.xy + slope * vec2(1.0, 1.7) * 150.0 / u_day.w) / sz, d = 4.5 / u_day.w / sz; vec4 m = texture(u_ducks, e) * 0.36 + 0.16 * (texture(u_ducks, e + d) + texture(u_ducks, e - d) + texture(u_ducks, e + vec2(d.x, -d.y)) + texture(u_ducks, e - vec2(d.x, -d.y)));\n"
 "    if (m.a > 0.003) { image = mix(image, lin(m.rgb / m.a) * 0.92, m.a); hit = max(hit, m.a); } }\n"
@@ -518,6 +522,13 @@ void water_bay(GLuint p) {
     if (on) { gl.ActiveTexture(GL_TEXTURE5); gl.BindTexture(GL_TEXTURE_2D, t_lake); gl.ActiveTexture(GL_TEXTURE0); }
 }
 /* The sand that fills the sharp corners of the beach: real ground, drawn before anything of ours looks at the scene. */
+/* How far out in the sea a spot of the beach is: 0 where the water lies when it is still, below 0 on the sand; the waves run up to about -160. -400 far from it */
+float water_out(float x, float z) {
+    float u = (x - lake.x0) / lake.cell, v = (z - lake.z0) / lake.cell, a, b; int i = (int)u, j = (int)v; const float *m;
+    if (!lake.on || !lake.sea || !lake.map || u < 0 || v < 0 || i + 1 >= lake.w || j + 1 >= lake.h) return -400;
+    m = lake.map + 4 * (j * lake.w + i) + 1; u -= (float)i; v -= (float)j; a = m[0] + (m[4] - m[0]) * u; m += 4 * lake.w; b = m[0] + (m[4] - m[0]) * u; return a + (b - a) * v;
+}
+float water_beach(float x, float z) { return lake.level + water_out(x, z) + sunk(x, z); }        /* how high the sand lies there */
 float water_floor(float x, float z) {
     float u = (x - lake.x0) / lake.cell, v = (z - lake.z0) / lake.cell, y; int i = (int)u, j = (int)v, k, any = 0;
     if (!lake.on || !lake.sea || !lake.floor || u < 0 || v < 0 || i + 1 >= lake.w || j + 1 >= lake.h) return 1e9f;

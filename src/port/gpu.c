@@ -7,6 +7,7 @@
 #include <math.h>
 #include "port.h"
 #include "glr.h"
+#include "smooth.h"
 
 u16 vram[1024 * 1024];         /* the console's 512 lines, and as many of our own below them (coop.c): only a picture with bit 11 in its page and bit 15 in its palette looks there */
 gpu_state_t gpu;
@@ -379,13 +380,14 @@ static void gl_quad(float x1, float y1, float x2, float y2, float u1, float v1, 
     glr_triangle(v, g, 0); glr_triangle(v + 3, g, 0);
 }
 
+static float mid_x, mid_y;       /* sixty pictures a second: so far a flat picture goes back in the one between (smooth.c) */
 static void hd_triangle(const vtx_t *v0, const vtx_t *v1, const vtx_t *v2, const prim_t *p, int filt) {
     if (gpu_gl) {
         const vtx_t *s3[3] = { v0, v1, v2 };
         glr_vtx_t v[3]; glr_prim_t g; int i, e = v0->ez > 0 && v1->ez > 0 && v2->ez > 0;
         gl_prim(&g, p);
         for (i = 0; i < 3; i++) {
-            v[i].x = e ? s3[i]->ex : (float)s3[i]->x; v[i].y = e ? s3[i]->ey : (float)s3[i]->y; v[i].z = e ? s3[i]->ez : 0;
+            v[i].x = e ? s3[i]->ex : (float)s3[i]->x + mid_x; v[i].y = e ? s3[i]->ey : (float)s3[i]->y + mid_y; v[i].z = e ? s3[i]->ez : 0;
             v[i].u = (float)s3[i]->u; v[i].v = (float)s3[i]->v; v[i].r = s3[i]->r; v[i].g = s3[i]->g; v[i].b = s3[i]->b;
         }
         glr_triangle(v, &g, filt);
@@ -432,7 +434,7 @@ static void hd_rect(int x0, int y0, int w, int h, int u0, int v0, int r, int g, 
         glr_prim_t gp; vtx_t c;
         gl_prim(&gp, p); gp.umin = gp.vmin = 0; gp.umax = gp.vmax = 255;
         c.r = r; c.g = g; c.b = b;
-        gl_quad((float)x0, (float)y0, (float)(x0 + w), (float)(y0 + h), (float)(gpu.rect_flip_x ? u0 + 1 : u0), (float)(gpu.rect_flip_y ? v0 + 1 : v0),
+        gl_quad((float)x0 + mid_x, (float)y0 + mid_y, (float)(x0 + w) + mid_x, (float)(y0 + h) + mid_y, (float)(gpu.rect_flip_x ? u0 + 1 : u0), (float)(gpu.rect_flip_y ? v0 + 1 : v0),
                 (float)(gpu.rect_flip_x ? u0 + 1 - w : u0 + w), (float)(gpu.rect_flip_y ? v0 + 1 - h : v0 + h), &c, &c, &gp);
         return;
     }
@@ -453,7 +455,7 @@ static void hd_line(const vtx_t *a, const vtx_t *b, const prim_t *p) {
         if (flat ? a->x > b->x : a->y > b->y) { const vtx_t *s = a; a = b; b = s; }
         for (m = 0; m < 4; m++) {
             const vtx_t *e = (m & 1) ? b : a;
-            v[m].x = (float)(e->x + (flat ? (m & 1) : (m >> 1))); v[m].y = (float)(e->y + (flat ? (m >> 1) : (m & 1)));
+            v[m].x = (float)(e->x + (flat ? (m & 1) : (m >> 1))) + mid_x; v[m].y = (float)(e->y + (flat ? (m >> 1) : (m & 1))) + mid_y;
             v[m].z = 0; v[m].u = v[m].v = 0; v[m].r = e->r; v[m].g = e->g; v[m].b = e->b;
         }
         t[0] = v[0]; t[1] = v[1]; t[2] = v[2]; glr_triangle(t, &g, 0);
@@ -503,6 +505,7 @@ static void draw_triangle(vtx_t *v0, vtx_t *v1, vtx_t *v2, const prim_t *p) {
         if (v2->y < my0) my0 = v2->y; if (v2->y > my1) my1 = v2->y;
         if (mx1 - mx0 <= 1023 && my1 - my0 <= 511) { hd_ensure(); hd_triangle(v0, v1, v2, p, filt); }
     }
+    if (smooth_mid) return;         /* the processor's own copy is made with the game's picture */
     /* the hardware refuses polygons wider than 1023 or taller than 511 */
     minx = v0->x; if (v1->x < minx) minx = v1->x; if (v2->x < minx) minx = v2->x;
     maxx = v0->x; if (v1->x > maxx) maxx = v1->x; if (v2->x > maxx) maxx = v2->x;
@@ -568,6 +571,7 @@ static void draw_rect(int x0, int y0, int w, int h, int u0, int v0, int r, int g
     int x, y;
     if (gpu_skip) return;
     if (gpu_hd) { hd_ensure(); hd_rect(x0, y0, w, h, u0, v0, r, g, b, p); }
+    if (smooth_mid) return;
     for (y = 0; y < h; y++) {
         for (x = 0; x < w; x++) {
             u16 c;
@@ -651,6 +655,22 @@ static int cmd_len(u32 w) {
 static u32 poly_buf[256]; static int poly_n;
 
 
+/* corners x1..x2, y1..y2 of something without exact places */
+static void mid_flat(u32 src, int x1, int y1, int x2, int y2) {
+    mid_x = mid_y = 0; if (!smooth_race && (glr_list_index < 1 || x2 - x1 >= 300 || y2 - y1 >= 230)) return;
+    smooth_flat(src, (x1 + x2) * 0.5f - gpu.ofs_x, (y1 + y2) * 0.5f - gpu.ofs_y, glr_list_index * 16.0f + 8.0f); mid_x = smooth_dx; mid_y = smooth_dy;
+}
+static void mid_corners(vtx_t *v, int n, u32 src) {
+    int i, all = 0, x1 = 9999, y1 = 9999, x2 = -9999, y2 = -9999; float dx = 0, dy = 0;
+    for (i = 0; i < n; i++) {
+        if (v[i].x < x1) x1 = v[i].x; if (v[i].x > x2) x2 = v[i].x; if (v[i].y < y1) y1 = v[i].y; if (v[i].y > y2) y2 = v[i].y;
+        if (v[i].ez > 0) { float x = v[i].ex - gpu.ofs_x, y = v[i].ey - gpu.ofs_y, a = x, b = y; smooth_corner(&a, &b, &v[i].ez); dx += a - x; dy += b - y; v[i].ex = a + gpu.ofs_x; v[i].ey = b + gpu.ofs_y; all++; }
+    }
+    mid_x = mid_y = 0; if (all == n) return;
+    if (all) { mid_x = dx / all; mid_y = dy / all; return; }
+    mid_flat(src, x1, y1, x2, y2);
+}
+
 static void exec(const u32 *f) {
     u32 c = f[0] >> 24;
     if (gpu_log_cmds) { int k, n = cmd_len(f[0]); rt_log("gp0"); for (k = 0; k < (n > 0 ? n : 1); k++) rt_log(" %08x", f[k]); rt_log("\n"); }
@@ -678,6 +698,7 @@ static void exec(const u32 *f) {
                 if (i == 1) { set_tpage(&p, t >> 16); if ((t >> 16 & 0x800) && !p.gouraud && f[2] >> 31) p.tpy += 512; gpu.tpage = (gpu.tpage & ~0x9FF) | ((t >> 16) & 0x9FF); }
             }
         }
+        if (smooth_mid) mid_corners(v, verts, gpu_src);
         if (!p.gouraud) for (i = 1; i < verts; i++) { v[i].r = v[0].r; v[i].g = v[0].g; v[i].b = v[0].b; }
         if (p.textured && p.raw) for (i = 0; i < verts; i++) { v[i].r = v[i].g = v[i].b = 128; }
         if (p.textured) {
@@ -691,11 +712,11 @@ static void exec(const u32 *f) {
         }
         if (verts == 4 && gpu_gl && v[0].ez > 0 && v[1].ez > 0 && v[2].ez > 0 && v[3].ez > 0) {     /* a bent face: only the half that looks this way (facing() in gte.c) */
 #define SIDE(a, b, c) ((v[b].ex - v[a].ex) * (v[c].ey - v[a].ey) - (v[c].ex - v[a].ex) * (v[b].ey - v[a].ey))
-            if (SIDE(0, 1, 2) <= 0 && SIDE(1, 3, 2) > 0) { glr_inner = 0; draw_triangle(&v[1], &v[2], &v[3], &p); glr_inner = -1; return; }
+            if (SIDE(0, 1, 2) <= 0 && SIDE(1, 3, 2) > 0) { glr_inner = 0; draw_triangle(&v[1], &v[2], &v[3], &p); glr_inner = -1; mid_x = mid_y = smooth_dx = smooth_dy = 0; return; }
         }
         glr_inner = verts == 4 ? 1 : -1; draw_triangle(&v[0], &v[1], &v[2], &p);
         glr_inner = 0; if (verts == 4) draw_triangle(&v[1], &v[2], &v[3], &p);
-        glr_inner = -1;
+        glr_inner = -1; mid_x = mid_y = smooth_dx = smooth_dy = 0;
         return;
     }
     if (c >= 0x40 && c < 0x60) {
@@ -705,7 +726,8 @@ static void exec(const u32 *f) {
         vtx_col(&a, f[0]); vtx_xy(&a, f[1]);
         if (p.gouraud) { vtx_col(&b, f[2]); vtx_xy(&b, f[3]); }
         else { vtx_col(&b, f[0]); vtx_xy(&b, f[2]); }
-        draw_line(&a, &b, &p);
+        if (smooth_mid) mid_flat(gpu_src, a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y, a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y);
+        draw_line(&a, &b, &p); mid_x = mid_y = smooth_dx = smooth_dy = 0;
         return;
     }
     if (c >= 0x60 && c < 0x80) {
@@ -723,7 +745,8 @@ static void exec(const u32 *f) {
         {
             int r = f[0] & 255, g = (f[0] >> 8) & 255, b = (f[0] >> 16) & 255;
             if (p.textured && p.raw) r = g = b = 128;
-            draw_rect(x, y, w, h, u, vv, r, g, b, &p);
+            if (smooth_mid) mid_flat(gpu_src, x, y, x + w, y + h);
+            draw_rect(x, y, w, h, u, vv, r, g, b, &p); mid_x = mid_y = smooth_dx = smooth_dy = 0;
         }
         return;
     }

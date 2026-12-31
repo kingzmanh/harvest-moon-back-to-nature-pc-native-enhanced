@@ -5,6 +5,7 @@
 #include "port.h"
 #include "glr.h"
 #include "grass.h"
+#include "smooth.h"
 
 static u32 drawsync_cb;
 static u32 cur_dispenv[5];
@@ -175,6 +176,7 @@ HLE_FN(8003bc10, PutDispEnv) {
     gpu.disp_interlace = RD8(A0 + 16);
     gpu.disp_rgb24 = RD8(A0 + 17);
     if (gpu.disp_h > 480) gpu.disp_h = 480;
+    smooth_env();
     V0 = A0;
 }
 HLE_FN(8003c108, GetDispEnv) { int i; for (i = 0; i < 5; i++) WR32(A0 + i * 4, cur_dispenv[i]); V0 = A0; }

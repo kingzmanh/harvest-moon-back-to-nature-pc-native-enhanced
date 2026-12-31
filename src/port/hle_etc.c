@@ -1,6 +1,7 @@
 /* libetc (VSync and the interrupt callbacks), libpad and the root counters,
  * done on the PC. */
 #include "port.h"
+#include "smooth.h"
 
 /* ------------------------------------------------------------- callbacks */
 static u32 vsync_cb;
@@ -37,6 +38,7 @@ HLE_FN(80032b84, VSync) {
     u32 before = last_vsync_vb;
     if (mode < 0) { timers_service(); V0 = vblank_count; return; }
     if (mode == 1) { timers_service(); V0 = (vblank_count - before) * 263; return; }
+    if (mode == 2 && smooth_wait(&last_vsync_vb, 2)) { V0 = (vblank_count - before) * 263; return; }        /* sixty pictures a second: one more is shown on the way */
     {
         u32 target = mode == 0 ? vblank_count + 1 : before + (u32)mode;
         if (target <= vblank_count) target = vblank_count + 1;

@@ -6,6 +6,7 @@
 #include "water.h"
 #include "wind.h"
 #include "snow.h"
+#include "rope.h"
 
 int port_sand = 1;
 #define FINE 4.0f                   /* a dot of the footprints' picture */
@@ -24,7 +25,7 @@ static const char *VS = "#version 450 core\nvoid main() { gl_Position = vec4(gl_
 static const char *FS =
 "#version 450 core\n"
 "layout(binding=1) uniform sampler2D u_depth; layout(binding=2) uniform sampler2D u_color; layout(binding=5) uniform sampler2D u_table; layout(binding=6) uniform sampler2D u_ground; layout(binding=7) uniform sampler2D u_track;\n"
-"uniform mat3 u_back; uniform vec3 u_t, u_p, u_org, u_sunny; uniform vec4 u_map, u_tmap, u_pool, u_day; uniform vec2 u_blow; out vec4 o;\n"     /* u_day: sunlight, clouds, seconds, size of a dot */
+"uniform mat3 u_back; uniform vec3 u_t, u_p, u_org, u_sunny; uniform vec4 u_map, u_tmap, u_pool, u_day; uniform vec2 u_blow; out vec4 o; layout(binding=8) uniform sampler2D u_high; uniform vec4 u_rope[4]; uniform int u_ropes;\n"     /* u_day: sunlight, clouds, seconds, size of a dot */
 NOISE_GLSL
 "float fine(float size) { return 1.0 - smoothstep(0.25, 0.6, u_day.w / size); }\n"       /* what is smaller than a dot of the picture goes away */
 /* how high the sand lies: soft heaps, the wind's ripples, footprints */
@@ -34,12 +35,21 @@ NOISE_GLSL
 "}\n"
 "vec2 track(vec2 p) { return textureLod(u_track, (p - u_tmap.xy) * u_tmap.zw, 0.0).rg; }\n"
 "float high(vec2 p, float calm) { vec2 t = track(p); return 26.0 * bump(p / 420.0 + 3.0) + 9.0 * bump(p / 130.0) + 2.7 * ripple(p) * calm * (0.45 + 0.75 * bump(p / 150.0 + 13.0)) * (1.0 - min(1.0, 1.5 * (t.r + t.g))) - 11.0 * t.r + 5.0 * t.g; }\n"
+"vec3 seen(ivec2 q, float d) { return u_back * (vec3(((vec2(q) + 0.5 + u_org.xy) / u_org.z - u_p.xy) / u_p.z, 1.0) * (4.0 / max(d, 1e-9)) - u_t); }\n"
+"bool wall(ivec2 px, float d) {\n"          /* the side of a crate or a house, down where it meets the sand, is no sand */
+"  vec4 a = vec4(texelFetch(u_depth, px - ivec2(1, 0), 0).r, texelFetch(u_depth, px + ivec2(1, 0), 0).r, texelFetch(u_depth, px - ivec2(0, 1), 0).r, texelFetch(u_depth, px + ivec2(0, 1), 0).r), b = vec4(texelFetch(u_depth, px - ivec2(2, 0), 0).r, texelFetch(u_depth, px + ivec2(2, 0), 0).r, texelFetch(u_depth, px - ivec2(0, 2), 0).r, texelFetch(u_depth, px + ivec2(0, 2), 0).r), off = abs(2.0 * a - b - d);\n"
+"  vec3 c = seen(px, d), x = off.y < off.x ? seen(px + ivec2(1, 0), a.y) - c : c - seen(px - ivec2(1, 0), a.x), y = off.w < off.z ? seen(px + ivec2(0, 1), a.w) - c : c - seen(px - ivec2(0, 1), a.z), n = cross(x, y); return abs(n.y) < 0.35 * length(n);\n"
+"}\n"
 "void main() {\n"
-"  ivec2 px = ivec2(gl_FragCoord.xy); float d = texelFetch(u_depth, px, 0).r; if (d <= 0.0) discard;\n"
+"  ivec2 px = ivec2(gl_FragCoord.xy); float d = texelFetch(u_depth, px, 0).r; if (d <= 0.0 || wall(px, d)) discard;\n"
 "  vec2 s = (vec2(px) + 0.5 + u_org.xy) / u_org.z - u_p.xy; float z = 4.0 / d; vec3 view = vec3(s / u_p.z, 1.0), w = u_back * (view * z - u_t); vec2 p = w.xz;\n"
 "  vec2 uv = (p - u_map.xy) * u_map.zw; if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) discard;\n"
 "  vec4 g = textureLod(u_ground, uv, 0.0); float ragged = 0.35 * (bump(p / 38.0) - 0.5), much = smoothstep(0.35, 0.80, g.y + ragged); if (abs(g.x - w.y) > 26.0) discard;\n"
 "  if (g.w > 0.5) { vec3 was = texelFetch(u_color, px, 0).rgb / max(g.z, 0.05), off = was / max(dot(was, vec3(0.3333)), 0.05) - vec3(1.156, 1.066, 0.778); float lum = dot(was, vec3(0.3333)); much = max(much, (1.0 - smoothstep(0.10, 0.17, length(off))) * smoothstep(0.34, 0.42, lum) * (1.0 - smoothstep(0.60, 0.68, lum))); }\n"
+"  float under = 0.0, near_ = 0.0;\n"        /* a rope: the sand goes on below it, and it throws its shadow there */
+"  for (int i = 0; i < u_ropes; i++) { vec2 e = p - u_rope[i].xy, cs = u_rope[i].zw, l = vec2(dot(e, cs), dot(e, vec2(-cs.y, cs.x))); if (max(abs(l.x), abs(l.y)) > 470.0) continue; if (g.y + g.w > 0.55) much = 1.0;\n"
+"    vec3 S = normalize(u_sunny); float flat_ = max(length(S.xz), 0.05), rise = max(-S.y, 0.15) / flat_; vec2 to = S.xz / flat_; to = vec2(dot(to, cs), dot(to, vec2(-cs.y, cs.x))); near_ = max(near_, textureLod(u_high, l / 800.0 + 0.5, 0.0).g * step(max(abs(l.x), abs(l.y)), 398.0));\n"
+"    for (int k = 1; k < 15; k++) { float far_ = float(k) * 5.0; vec2 q = l + to * far_; if (max(abs(q.x), abs(q.y)) > 398.0) break; float h_ = textureLod(u_high, q / 800.0 + 0.5, 0.0).r * 127.5; under = max(under, smoothstep(0.0, 6.0, h_ - far_ * rise)); } }\n"
 "  if (much <= 0.0) discard;\n"
 "  float sea = u_pool.z > 0.0 ? textureLod(u_table, (p - u_pool.xy) / u_pool.zw, 0.0).g : -400.0; if (u_pool.z > 0.0 && (any(lessThan(p, u_pool.xy)) || any(greaterThan(p, u_pool.xy + u_pool.zw)))) sea = -400.0;\n"
 "  float wet = smoothstep(-330.0, -150.0, sea + 60.0 * (bump(p / 170.0) - 0.5)), calm = (0.12 + 0.88 * smoothstep(0.34, 0.66, bump(p / 560.0 + 21.0))) * (1.0 - wet) * fine(46.0);\n"      /* the sea washes the ripples away */
@@ -55,7 +65,7 @@ NOISE_GLSL
 "  { vec2 q = p / 300.0; ivec2 k = ivec2(floor(q)); vec4 r = cell(k, 3u), r2 = cell(k, 4u); vec2 m = (q - vec2(k) - 0.15 - 0.7 * r.xy) * 300.0; float an = r2.x * 6.283; m = vec2(m.x * cos(an) + m.y * sin(an), m.y * cos(an) - m.x * sin(an));\n"
 "    float size = mix(6.0, 11.0, r2.y), l = length(m / vec2(1.0, 0.72)) / size; if (r.z < 0.30 && l < 1.5 && t.r < 0.3) { bool shell = r2.z < 0.55; vec3 col = shell ? mix(vec3(0.93, 0.87, 0.80), vec3(0.90, 0.70, 0.62), r2.w) : mix(vec3(0.50, 0.47, 0.44), vec3(0.66, 0.60, 0.52), r2.w);\n"
 "      if (shell) col *= 0.86 + 0.20 * abs(sin(atan(m.y, m.x + size) * 9.0)); col *= 0.80 + 0.35 * dot(normalize(vec3(m.x, -size, m.y)), L); c = mix(c * mix(0.72, 1.0, smoothstep(0.9, 1.5, l)), col, 1.0 - smoothstep(0.85, 1.05, l)); } }\n"
-"  float shade = mix(0.93 + 0.32 * clamp(lit - 1.0, -0.8, 0.6), 1.0 + 0.62 * clamp(lit - 1.0, -0.55, 0.40), sun); shade *= 1.0 - 0.16 * t.r - (0.12 + 0.30 * sun) * clamp(dim, 0.0, 1.0);\n"
+"  float shade = mix(0.93 + 0.32 * clamp(lit - 1.0, -0.8, 0.6), 1.0 + 0.62 * clamp(lit - 1.0, -0.55, 0.40), sun); shade *= 1.0 - 0.16 * t.r - (0.12 + 0.30 * sun) * clamp(dim, 0.0, 1.0); shade *= (1.0 - 0.36 * near_) * (1.0 - (0.06 + 0.36 * sun) * under);\n"
 "  c = mix(c, c * vec3(0.70, 0.67, 0.64), wet * 0.8); c = mix(c, c * vec3(0.84, 0.82, 0.80), 0.55 * t.r);\n"           /* damp sand comes up under a foot */
 "  if (sun > 0.3) { ivec2 k = ivec2(floor(p / 9.0)); vec4 r = cell(k, 6u); vec3 v = view * z; c += 0.30 * sun * (1.0 - wet) * step(0.955, r.x) * fine(16.0) * (1.0 - smoothstep(0.10, 0.34, length(p / 9.0 - vec2(k) - 0.5))) * pow(max(sin(r.y * 6.283 + v.x * 0.0061 + v.y * 0.0047), 0.0), 10.0); }\n"
 "  o = vec4(c * shade * g.z, much);\n"
@@ -100,6 +110,25 @@ static int init(void) {
     gl.GenVertexArrays(1, &vao); gl.GenFramebuffers(1, &track_fbo); gl.GenFramebuffers(1, &cfbo); done = 1;
     return 1;
 }
+/* The game keeps him off a whole square around the boxes on the beach, down to the sea: sand that lies there open and free. Only the boxes themselves
+ * stand in his way now. In summer they are put away, and the parasols have their own places. */
+int beach_free(float x, float z) {
+    static const float box[2][4] = { { -5500, -1960, -4600, -900 }, { -4700, -1680, -3660, -900 } }; int i, m = (int)RD32(AREA_MAP);     /* the planks, the crates, and room to pass */
+    if (m != 56 && m != 58 && m != 59) return 0;
+    if (x < -5620 || x > -3470 || z < -4390 || z > -600) return 0;
+    if (x < -3620 && (z < -2020 || z > -780)) return 0;         /* there he can walk anyway */
+    for (i = 0; i < 2; i++) if (x > box[i][0] && z > box[i][1] && x < box[i][2] && z < box[i][3]) return 0;
+    return 1;
+}
+/* The game's wall stands high up on the dry sand. The beach goes on, wet, to where the waves come to: he can walk there too, up to
+ * the line at which they turn back. y: where he comes from, then the ground; 0 the game's wall stands. */
+int beach_shore(float x, float z, float *y) {
+    extern float water_out(float, float), water_beach(float, float); static int far_ = 1; float d, g; static float most = -60; if (far_) { far_ = 0; if (getenv("HMBTN_SHORE")) most = (float)atof(getenv("HMBTN_SHORE")); }
+    if (RD16(AREA_PLACE) != 44 || x < -3660 || x > 450 || z < -4380 || z > 3180 || (z > 100 && x < -1200)) return 0;        /* the hut and its benches */
+    d = water_out(x, z); if (d <= -398 || d > most) return 0;
+    g = water_beach(x, z); if (fabsf(g - *y) > 150) return 0;        /* not from the pier */
+    *y = g; return 1;
+}
 int sand_ready(void) { return gpu_gl && port_sand && have && RD16(AREA_PLACE) == 44 && outdoors() && (RD16(SEASON) & 3) != 3 && init(); }
 
 void sand_ground(int w, int h, float x, float z, float step, const float *m) {
@@ -109,7 +138,7 @@ void sand_ground(int w, int h, float x, float z, float step, const float *m) {
     soft = (float *)malloc(sizeof(float) * 4 * w * h);
     for (j = 0; j < h; j++) for (i = 0; i < w; i++) {          /* the edge and the painted light change softly from spot to spot */
         const float *q = m + 4 * (j * w + i); float *o = soft + 4 * (j * w + i), s = 0, l = 0, n = 0, k = 0;
-        for (b = -2; b <= 2; b++) for (a = -2; a <= 2; a++) if (i + a >= 0 && i + a < w && j + b >= 0 && j + b < h) { const float *e = m + 4 * ((j + b) * w + i + a); if (abs(a) < 2 && abs(b) < 2) { s += e[1]; k++; } if (e[1] > 0) { l += e[2]; n++; } }
+        for (b = -2; b <= 2; b++) for (a = -2; a <= 2; a++) if (i + a >= 0 && i + a < w && j + b >= 0 && j + b < h) { const float *e = m + 4 * ((j + b) * w + i + a); if (abs(a) < 2 && abs(b) < 2) { s += e[1]; k++; } if (e[1] > 0 || e[3] > 1.5f) { l += e[2]; n++; } }
         o[0] = q[0]; o[1] = s / k; o[2] = n ? l / n : 1; o[3] = 0; for (b = -1; b <= 1; b++) for (a = -1; a <= 1; a++) if (i + a >= 0 && i + a < w && j + b >= 0 && j + b < h) { const float *e = m + 4 * ((j + b) * w + i + a); if (e[1] > 0 || e[3] > 0) o[3] += 1 / k; } if (q[3] <= 0 && q[1] > 0) o[3] = 0;
         if (q[1] > 0) { if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < z0) z0 = j; if (j > z1) z1 = j; }
     }
@@ -135,7 +164,7 @@ void sand_ground(int w, int h, float x, float z, float step, const float *m) {
     }
     rt_log("sand: %.0f %.0f, %.0f x %.0f, prints %d x %d\n", box[0], box[1], box[2], box[3], TW, TH);
 }
-int sand_at(float x, float z) { int i = (int)floorf((x - lox) / STEP), j = (int)floorf((z - loz) / STEP); return have && i >= 0 && i < W && j >= 0 && j < H && map[4 * (j * W + i) + 1] > 0.6f; }
+int sand_at(float x, float z) { int r_ = rope_under(x, z); if (r_) return r_ == 1; int i = (int)floorf((x - lox) / STEP), j = (int)floorf((z - loz) / STEP); return have && i >= 0 && i < W && j >= 0 && j < H && map[4 * (j * W + i) + 1] > 0.6f; }
 
 /* ------------------------------------------------------------ footprints */
 typedef struct { float x, z, dx, dz, len, wide; int kind; } print_t;
@@ -179,7 +208,7 @@ void sand_draw(const view_t *v, GLuint fbo, int w, int h, int sunny) {
         cw = w; ch = h;
     }
     gl.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo); gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, cfbo); gl.Disable(GL_SCISSOR_TEST); gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo); gl.Viewport(0, 0, w, h); gl.UseProgram(prog); water_bay(prog);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo); gl.Viewport(0, 0, w, h); gl.UseProgram(prog); water_bay(prog); rope_sand(prog);
     gl.UniformMatrix3fv(gl.GetUniformLocation(prog, "u_back"), 1, 0, v->back); gl.Uniform3f(gl.GetUniformLocation(prog, "u_t"), v->t[0], v->t[1], v->t[2]); gl.Uniform3f(gl.GetUniformLocation(prog, "u_p"), v->ox, v->oy, v->h); gl.Uniform3f(gl.GetUniformLocation(prog, "u_org"), v->x1 * v->s, v->y1 * v->s, v->s);
     gl.Uniform3f(gl.GetUniformLocation(prog, "u_sunny"), s[0], s[1], s[2]); gl.Uniform4f(gl.GetUniformLocation(prog, "u_day"), sunny ? sun_power : 1, wt ? 1.0f : 0.0f, (vblank_count % 1000000) / 60.0f, 11.6f / v->s); gl.Uniform2f(gl.GetUniformLocation(prog, "u_blow"), 0.86f, 0.51f);
     gl.Uniform4f(gl.GetUniformLocation(prog, "u_map"), lox, loz, 1 / (W * STEP), 1 / (H * STEP)); gl.Uniform4f(gl.GetUniformLocation(prog, "u_tmap"), box[0], box[1], 1 / box[2], 1 / box[3]);

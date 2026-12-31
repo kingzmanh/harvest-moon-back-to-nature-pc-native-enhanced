@@ -9,6 +9,7 @@
 #include "flats.h"
 #include "lights.h"
 #include "rooms.h"
+#include "smooth.h"
 
 int port_flats = 1;                 /* hmbtn.ini: 0 the round dots, 1 real shadows */
 #define MAX_FLATS 512
@@ -91,6 +92,7 @@ static int cards_to(const view_t *v, const float *at, float reach, const wall_t 
             float a = foot[0] - at[0], b = foot[2] - at[2]; l = hypotf(a, b); if (l > reach || l < 1) continue;
             side[0] = b / l; side[1] = -a / l; if (side[0] * v->m[0] + side[1] * v->m[2] < 0) { side[0] = -side[0]; side[1] = -side[1]; }
         }
+        { static int every = -1; if (every < 0) every = getenv("HMBTN_FLATLOG") && atoi(getenv("HMBTN_FLATLOG")) == 2; if (every && !at) rt_log("card %u %d %d %08x %.1f %.1f %.1f %.1f %.1f\n", vblank_count, smooth_mid, f->dot, f->page, foot[0], foot[1], foot[2], mx, f->y1); }       /* tests: where every shadow stands in every picture */
         tall = f->dot ? h * g / fmaxf(fabsf(v->m[4]), 0.3f) : h * g;        /* who walks stands upright and is seen from above; a stone is as high as it looks */
         half = 0.5f; for (rect = 1, k = 0; k < 6; k++) if (fabsf(fabsf(f->v[k].u - f->v[0].u) - fabsf(f->v[k].x - f->v[0].x)) > 0.1f) rect = 0;
         if (rect) half = 0;                             /* a plain copy goes from edge to edge, a square from the middle of its first dot */
